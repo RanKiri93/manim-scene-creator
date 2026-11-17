@@ -507,6 +507,8 @@ Vite excludes `src-tauri/` from its frontend watcher to avoid Windows `EBUSY` er
 
 *Last updated: **Deleting words keeps one clip** — deleting words or a range in the middle of a narration clip no longer leaves two clips: the clip keeps its id, link and words and plays an edit list of file pieces (`pieces`, `clipPieces` in `lib/audioEdit.ts`). The waveform shows each piece with a dashed join; preview, mixdown (one mixdown clip per piece) and the `.py` (`_mt_clip` per piece with `time_offset`) play the pieces back to back with the clip's cut fades. Split, trim, copy and further deletes work on edited clips.*
 
+*Last updated: **Recordings keep their last syllable** — a transcribed take used to end exactly where Whisper ended the last word, which is often early and cut off the last sound. The clip now follows the audio past that point until the speech really stops (quiet final consonants count; a click on the stop button long after the speech does not), keeps 0.3 s of silence after it, and never runs past the end of the file (`_speech_end_seconds` in `measure_server.py`). Applies to new recordings, uploads and generated speech.*
+
 *Last updated: **Timeline markers** — press M (while playing, recording, or stopped; not in a text field) to drop a marker at the playhead. Markers show on the ruler (click: go there; Shift+click or right-click: remove), clips snap to them like words, and inserting or removing time moves them. Project v45.*
 
 *Last updated: **Room tone in WAV** — the background bed's room-tone recorder now records uncompressed WAV with the narration recorder (raw capture) and uses the microphone last chosen in the narration panel (remembered across sessions).*

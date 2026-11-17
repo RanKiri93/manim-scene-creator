@@ -8,6 +8,7 @@ from measure_server import (
     _script_match_ratio,
     _script_words,
     _snap_boundaries_to_onsets,
+    _speech_end_seconds,
     _tokenize_script,
 )
 
@@ -203,6 +204,36 @@ def test_snap_keeps_continuous_speech_start(monkeypatch):
     assert snapped[0]["start"] == 0.02
 
 
+def test_speech_end_follows_audio_past_early_whisper_end(monkeypatch):
+    sr = 16000
+    # Speech really ends at 2.0s, but Whisper ends the last word at 1.7s (the cut-off syllable).
+    samples = _synthetic_speech(sr, [(0.2, 2.0)], total_s=4.0)
+    monkeypatch.setattr(measure_server, "_decode_audio_mono", lambda *_: (samples, sr))
+    end = _speech_end_seconds(1.7, "ignored.wav")
+    assert 2.0 + 0.25 <= end <= 2.0 + 0.4
+
+
+def test_speech_end_ignores_click_long_after_speech(monkeypatch):
+    sr = 16000
+    # Stop-button click at 3.5s, well after speech ended at 1.5s: not part of the take.
+    samples = _synthetic_speech(sr, [(0.2, 1.5), (3.5, 3.55)], total_s=4.0)
+    monkeypatch.setattr(measure_server, "_decode_audio_mono", lambda *_: (samples, sr))
+    end = _speech_end_seconds(1.45, "ignored.wav")
+    assert 1.5 <= end <= 1.9
+
+
+def test_speech_end_capped_at_file_length(monkeypatch):
+    sr = 16000
+    samples = _synthetic_speech(sr, [(0.2, 2.0)], total_s=2.0)
+    monkeypatch.setattr(measure_server, "_decode_audio_mono", lambda *_: (samples, sr))
+    assert _speech_end_seconds(1.9, "ignored.wav") <= 2.0
+
+
+def test_speech_end_none_when_decode_fails(monkeypatch):
+    monkeypatch.setattr(measure_server, "_decode_audio_mono", lambda *_: (None, 16000))
+    assert _speech_end_seconds(1.0, "ignored.wav") is None
+
+
 def test_snap_returns_input_when_decode_fails(monkeypatch):
     monkeypatch.setattr(measure_server, "_decode_audio_mono", lambda *_: (None, 16000))
     boundaries = [{"word": "a", "start": 0.0, "end": 1.0}]
@@ -217,4 +248,5 @@ def test_script_match_ratio_measures_how_much_of_the_script_was_heard():
     assert _script_match_ratio("hello world", []) == 0.0
     assert _script_match_ratio("", heard) is None
     assert _script_match_ratio("$x^2$", heard) is None
+
 

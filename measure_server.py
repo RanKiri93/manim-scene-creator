@@ -1173,6 +1173,59 @@ def _snap_boundaries_to_onsets(
     return result
 
 
+# Trailing-silence trim for recordings. Whisper often ends the last word early, which cut off the
+# last syllable of a take. These control how far past that end the clip keeps going.
+_SPEECH_END_TAIL_S = 0.3  # silence kept after the last audible speech
+_SPEECH_END_MAX_GAP_S = 0.2  # quiet gap that still counts as the same utterance
+_SPEECH_END_SEARCH_S = 1.5  # how far past Whisper's end to look for trailing speech
+
+
+def _speech_end_seconds(whisper_end: float, abs_path: str) -> float | None:
+    """Clip length for a take: the end of audible speech plus a short tail.
+
+    Starts from Whisper's last word end and follows the waveform forward while it is still above a
+    low energy threshold (soft final consonants count), bridging gaps up to
+    ``_SPEECH_END_MAX_GAP_S``. A sound well after that (such as the click on the stop button) is not
+    followed. Never shorter than ``whisper_end + tail`` and never longer than the file. Returns None
+    when the audio can't be decoded.
+    """
+    samples, sr = _decode_audio_mono(abs_path)
+    if samples is None or samples.size == 0:
+        return None
+    file_len = samples.size / float(sr)
+
+    win = max(1, int(sr * 0.025))
+    hop = max(1, int(sr * 0.010))
+    n = samples.size
+    if n < win:
+        return file_len
+    num_frames = 1 + (n - win) // hop
+    sq = samples.astype(np.float64) ** 2
+    csum = np.concatenate([[0.0], np.cumsum(sq)])
+    starts = np.arange(num_frames) * hop
+    frame_energy = np.sqrt((csum[starts + win] - csum[starts]) / win)
+    frame_times = (starts + win / 2.0) / sr
+
+    speech_end = max(0.0, whisper_end)
+    noise = float(np.percentile(frame_energy, 20))
+    peak = float(np.percentile(frame_energy, 95))
+    if peak > noise:
+        threshold = noise + 0.05 * (peak - noise)
+        limit = whisper_end + _SPEECH_END_SEARCH_S
+        k = int(np.searchsorted(frame_times, whisper_end))
+        last_loud = whisper_end
+        while k < num_frames and frame_times[k] <= limit:
+            t = float(frame_times[k])
+            if t - last_loud > _SPEECH_END_MAX_GAP_S:
+                break
+            if frame_energy[k] >= threshold:
+                last_loud = t + win / (2.0 * sr)
+            k += 1
+        speech_end = max(speech_end, last_loud)
+
+    return min(file_len, speech_end + _SPEECH_END_TAIL_S)
+
+
 try:
     from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
     from fastapi.middleware.cors import CORSMiddleware
@@ -1262,6 +1315,14 @@ try:
         duration = 0.0
         for wb in word_boundaries:
             duration = max(duration, float(wb["end"]))
+        if duration > 0.0 and abs_path:
+            # Whisper's last word end is often early; extend to where the speech really stops.
+            try:
+                measured = _speech_end_seconds(duration, abs_path)
+            except Exception:
+                measured = None
+            if measured is not None and measured > 0.0:
+                return measured
         if duration <= 0.0 and result.get("segments"):
             duration = float(result["segments"][-1].get("end", 0.0))
         if duration <= 0.0 and abs_path:
