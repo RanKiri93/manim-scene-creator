@@ -197,7 +197,6 @@ export default function AudioPanel({ mode }: AudioPanelProps) {
         transcriptionLang: lang,
         // Recordings and uploads both come in fully RAW (untouched). Apply consistency processing
         // on demand via the per-clip "Clean" / "Normalize" / "Match EQ" buttons.
-        autoClean: false,
         startTime: rec?.startAt,
       });
       clearPendingPreview();

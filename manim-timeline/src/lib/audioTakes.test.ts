@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioTake, AudioTrackItem } from '@/types/scene';
-import { addTake, removeTake, swapToTake } from './audioTakes';
+import { addTake, processingToMatch, removeTake, swapToTake } from './audioTakes';
 import { sliceClip } from './audioEdit';
 
 const clip: AudioTrackItem = {
@@ -41,5 +41,32 @@ describe('takes', () => {
     const withTake = addTake([clip], 'a', take, isLinked)!.audioItems[0]!;
     expect(sliceClip(withTake, 0, 1)!.takes).toHaveLength(1);
     expect(sliceClip(withTake, 1, 2, 'b')!.takes).toBeUndefined();
+  });
+});
+
+describe('processingToMatch', () => {
+  const at = '2026-11-17T00:00:00Z';
+  it('keeps a new recording raw when the clip is raw', () => {
+    expect(processingToMatch(undefined)).toEqual({ kind: 'raw' });
+    expect(processingToMatch({})).toEqual({ kind: 'raw' });
+  });
+  it('repeats the cleanup chain of a cleaned clip with its settings', () => {
+    expect(
+      processingToMatch({
+        cleaned: { targetLufs: -18, highpassHz: 100, denoise: true, compress: false, processedAt: at },
+      }),
+    ).toEqual({ kind: 'clean', targetLufs: -18, highpassHz: 100, denoise: true, compress: false });
+  });
+  it('normalizes to the level of a normalized or EQ-matched clip', () => {
+    expect(processingToMatch({ normalized: { targetLufs: -20, processedAt: at } })).toEqual({
+      kind: 'normalize',
+      targetLufs: -20,
+    });
+    expect(
+      processingToMatch({
+        normalized: { targetLufs: -20, processedAt: at },
+        matchedEq: { targetLufs: -14, processedAt: at },
+      }),
+    ).toEqual({ kind: 'normalize', targetLufs: -14 });
   });
 });

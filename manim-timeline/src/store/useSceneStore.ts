@@ -21,7 +21,7 @@ import type {
   TransformMapping,
   AudioTrackItem,
   WordBoundary,
-  AudioCleanupMeta,
+  AudioProcessingMeta,
   AudioBed,
   AudioBedKind,
   GraphFunctionSeriesItem,
@@ -162,7 +162,7 @@ import {
 import { migrateItemsToCurrentVersion } from '@/lib/migrateLoadedItems';
 import { migrateSceneDefaultsToV39 } from '@/lib/migrateProjectToV39';
 import { nanoid } from 'nanoid';
-import { addTake, removeTake, takeFromTrack, swapToTake } from '@/lib/audioTakes';
+import { addTake, removeTake, takeFromTrack, swapToTake, processingToMatch, type MatchingProcessing } from '@/lib/audioTakes';
 import { migrateSceneDefaultsToV45 } from '@/lib/migrateProjectToV45';
 import { migrateSceneDefaultsToV46 } from '@/lib/migrateProjectToV46';
 import { frameWidthFor, setActiveVideoFormat } from '@/lib/constants';
@@ -641,8 +641,11 @@ export interface SceneStore extends SceneDataSlice, PlaybackSlice, SelectionSlic
       useScriptForTranscription?: boolean;
       /** Whisper / ASR language hint for the measure server (`iw` | `en`). */
       transcriptionLang?: string;
-      /** Run the full cleanup chain on import (defaults on for mic recordings). */
-      autoClean?: boolean;
+      /**
+       * Processing to apply on import (default raw). Takes and punch-ins pass the clip's own
+       * (`processingToMatch`) so the new recording plays at the same level as the clip.
+       */
+      processing?: MatchingProcessing;
       /** Timeline start for the clip (default: the playhead when the upload finishes). */
       startTime?: number;
     },
@@ -1963,7 +1966,7 @@ export const useSceneStore = create<SceneStore>()(
           filename,
           emptyLabel: 'Re-recorded part',
           transcriptionLang: clipLanguage(original),
-          autoClean: true,
+          processing: processingToMatch(original.audioProcessing),
           startTime: 0,
         });
         const st = get();
@@ -1995,7 +1998,7 @@ export const useSceneStore = create<SceneStore>()(
           useScriptForTranscription: script.length > 0,
           emptyLabel: original.text,
           transcriptionLang: clipLanguage(original),
-          autoClean: true,
+          processing: processingToMatch(original.audioProcessing),
           startTime: 0,
         });
         const st = get();
@@ -2089,33 +2092,56 @@ export const useSceneStore = create<SceneStore>()(
         }
         duration = Math.max(0.01, duration);
 
-        // Auto-clean recordings on import so every take is processed identically (raw capture
-        // means we own the chain). Non-fatal: if ffmpeg is missing or fails, keep the raw take.
-        let cleaned: AudioCleanupMeta | undefined;
-        if (options?.autoClean && isServerAsset) {
+        // Takes and punch-ins get the processing the clip already has (raw stays raw), so they play
+        // at the clip's level. Non-fatal: if ffmpeg is missing or fails, keep the raw recording.
+        let processingMeta: AudioProcessingMeta | undefined;
+        const want = options?.processing;
+        if (want && want.kind !== 'raw' && isServerAsset) {
           try {
-            const res = await processAudio(baseUrl, {
-              sourcePath: file_path,
-              denoise: false,
-              compress: true,
-            });
-            audioUrl = toUrl(res.file_path);
-            assetRelPath = res.file_path;
-            duration = Math.max(0.01, res.duration);
-            cleaned = {
-              targetLufs: -16,
-              sourceAssetRelPath: file_path,
-              measuredInputLufs: res.measured_input_lufs ?? undefined,
-              measuredOutputLufs: res.measured_output_lufs ?? undefined,
-              measuredInputNoiseFloorDb:
-                res.measured_input_noise_floor_db ?? undefined,
-              highpassHz: 80,
-              denoise: false,
-              compress: true,
-              processedAt: new Date().toISOString(),
-            };
+            if (want.kind === 'clean') {
+              const res = await processAudio(baseUrl, {
+                sourcePath: file_path,
+                targetLufs: want.targetLufs,
+                highpassHz: want.highpassHz,
+                denoise: want.denoise,
+                compress: want.compress,
+              });
+              audioUrl = toUrl(res.file_path);
+              assetRelPath = res.file_path;
+              duration = Math.max(0.01, res.duration);
+              processingMeta = {
+                cleaned: {
+                  targetLufs: want.targetLufs,
+                  sourceAssetRelPath: file_path,
+                  measuredInputLufs: res.measured_input_lufs ?? undefined,
+                  measuredOutputLufs: res.measured_output_lufs ?? undefined,
+                  measuredInputNoiseFloorDb: res.measured_input_noise_floor_db ?? undefined,
+                  highpassHz: want.highpassHz,
+                  denoise: want.denoise,
+                  compress: want.compress,
+                  processedAt: new Date().toISOString(),
+                },
+              };
+            } else {
+              const res = await normalizeAudio(baseUrl, {
+                sourcePath: file_path,
+                targetLufs: want.targetLufs,
+              });
+              audioUrl = toUrl(res.file_path);
+              assetRelPath = res.file_path;
+              duration = Math.max(0.01, res.duration);
+              processingMeta = {
+                normalized: {
+                  targetLufs: want.targetLufs,
+                  sourceAssetRelPath: file_path,
+                  measuredInputLufs: res.measured_input_lufs ?? undefined,
+                  measuredOutputLufs: res.measured_output_lufs ?? undefined,
+                  processedAt: new Date().toISOString(),
+                },
+              };
+            }
           } catch (err) {
-            console.warn('Auto-clean failed; keeping raw recording:', err);
+            console.warn('Processing the new recording failed; keeping it raw:', err);
           }
         }
 
@@ -2128,7 +2154,7 @@ export const useSceneStore = create<SceneStore>()(
           boundaries: word_boundaries ?? [],
           startTime,
           duration,
-          audioProcessing: cleaned ? { cleaned } : undefined,
+          audioProcessing: processingMeta,
           ...(script_match != null ? { scriptMatch: script_match } : {}),
           ...(whisper_word_boundaries ? { whisperBoundaries: whisper_word_boundaries } : {}),
         };

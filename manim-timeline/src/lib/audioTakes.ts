@@ -1,5 +1,33 @@
-import type { AudioTake, AudioTrackItem } from '@/types/scene';
+import type { AudioProcessingMeta, AudioTake, AudioTrackItem } from '@/types/scene';
 import type { AudioEditResult } from '@/lib/audioEdit';
+
+/** How a new recording for an existing clip (another take, punch-in) must be processed. */
+export type MatchingProcessing =
+  | { kind: 'raw' }
+  | { kind: 'clean'; targetLufs: number; highpassHz: number; denoise: boolean; compress: boolean }
+  | { kind: 'normalize'; targetLufs: number };
+
+/**
+ * A new recording for a clip gets the processing the clip already has, so it plays at the same
+ * level: a raw clip gets a raw recording (same mic, same gain), a cleaned clip the same cleanup
+ * chain, a normalized or EQ-matched clip loudness normalization to the same target. Processing a
+ * take of a raw clip made it much louder than the clip it replaces.
+ */
+export function processingToMatch(meta: AudioProcessingMeta | undefined): MatchingProcessing {
+  const cleaned = meta?.cleaned;
+  if (cleaned) {
+    return {
+      kind: 'clean',
+      targetLufs: cleaned.targetLufs,
+      highpassHz: cleaned.highpassHz ?? 80,
+      denoise: cleaned.denoise ?? false,
+      compress: cleaned.compress ?? true,
+    };
+  }
+  const level = meta?.matchedEq?.targetLufs ?? meta?.normalized?.targetLufs;
+  if (level != null && Number.isFinite(level)) return { kind: 'normalize', targetLufs: level };
+  return { kind: 'raw' };
+}
 
 /*
  * Takes: several recordings of one narration clip. The clip's own sound (file, words, length,
