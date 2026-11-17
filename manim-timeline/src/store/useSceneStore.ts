@@ -85,6 +85,7 @@ import {
   planScaleRange,
   scaledDurationPatch,
 } from '@/lib/timelineSurgery';
+import type { RipplePlan } from '@/lib/rippleShift';
 import {
   deriveAudioAssetRelPath,
   measureServerRelativeAudioPath,
@@ -539,6 +540,12 @@ export interface SceneStore extends SceneDataSlice, PlaybackSlice, SelectionSlic
   setSceneItemStartTimes: (updates: { id: ItemId; startTime: number }[]) => void;
   /** Move many audio clips in one undo step. */
   setAudioItemStartTimes: (updates: { id: string; startTime: number }[]) => void;
+  /**
+   * Apply a ripple-drag plan (`planRippleShift`): absolute starts for the moved visual clips and
+   * narration, and the moved markers. Linked narration follows its visual owner; clips anchored to
+   * a moved word follow it unless they were moved themselves.
+   */
+  applyRippleShift: (plan: RipplePlan) => void;
   updateAudioBoundary: (
     id: string,
     index: number,
@@ -1512,6 +1519,26 @@ export const useSceneStore = create<SceneStore>()(
         }
         syncAllExplicitAudioBindingsInDraft(s.items, s.audioItems);
         followWordAnchorsInDraft(s, audioBefore);
+      }),
+
+      applyRippleShift: (plan) => set((s) => {
+        const audioBefore = get().audioItems;
+        const moved = new Set<string>();
+        for (const { id, startTime } of plan.itemUpdates) {
+          const item = s.items.get(id);
+          if (!item || !isTopLevelItem(item) || !Number.isFinite(startTime)) continue;
+          item.startTime = Math.max(0, startTime);
+          moved.add(id);
+        }
+        for (const { id, startTime } of plan.audioUpdates) {
+          if (explicitVisualOwnerForAudioTrack(s.items, id) || !Number.isFinite(startTime)) continue;
+          const track = s.audioItems.find((a) => a.id === id);
+          if (track) track.startTime = Math.max(0, startTime);
+        }
+        if (plan.markers) s.defaults.timelineMarkers = plan.markers;
+        clampEffectClipStarts(s.items);
+        syncAllExplicitAudioBindingsInDraft(s.items, s.audioItems);
+        followWordAnchorsInDraft(s, audioBefore, moved);
       }),
 
       updateAudioBoundary: (id, index, patch) => set((s) => {

@@ -4,6 +4,8 @@ import { usePreviewMergedItems } from '@/agent/previewSelectors';
 import { boundaryTimeToSeconds, getAudioBoundaries, type AudioTrackItem } from '@/types/scene';
 import { SNAP_PX, collectSnapTargets, showSnapGuide, snapEdges } from './timelineSnap';
 import { isMultiSelectModifier } from '@/lib/uiModifiers';
+import { rippleScopeFor } from '@/lib/rippleShift';
+import { startRippleDrag } from './rippleDrag';
 import { explicitVisualOwnerForAudioTrack } from '@/lib/audioBinding';
 import { itemClipDisplayName } from '@/lib/itemDisplayName';
 import BoundaryLabel, { isMathBoundaryWord } from './BoundaryLabel';
@@ -183,6 +185,19 @@ export default function AudioClip({
         return;
       }
       if (useAudioEditSession.getState().range) setRange(null);
+      const rippleScope = owner ? null : rippleScopeFor(e, 'audio');
+      if (rippleScope) {
+        startRippleDrag({
+          e,
+          pivot: useSceneStore.getState().audioItems.find((a) => a.id === item.id)?.startTime ?? item.startTime,
+          clipDuration: item.duration,
+          scope: rippleScope,
+          pxPerSecond,
+          itemsMap,
+          onClick: () => select(item.id, true),
+        });
+        return;
+      }
       select(item.id, isMultiSelectModifier(e));
       if (owner) return;
       const state = useSceneStore.getState();

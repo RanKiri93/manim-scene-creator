@@ -1,5 +1,7 @@
 import { useRef, useCallback, useMemo, type ReactNode } from 'react';
 import { useSceneStore } from '@/store/useSceneStore';
+import { rippleScopeFor } from '@/lib/rippleShift';
+import { startRippleDrag } from './rippleDrag';
 import {
   type PreviewOp,
   usePreviewMergedItems,
@@ -204,6 +206,19 @@ export default function TimelineClip({
   const onMouseDownMove = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
+      const rippleScope = rippleScopeFor(e, 'items');
+      if (rippleScope) {
+        startRippleDrag({
+          e,
+          pivot: useSceneStore.getState().items.get(item.id)?.startTime ?? item.startTime,
+          clipDuration: runDuration(item, itemsMap),
+          scope: rippleScope,
+          pxPerSecond,
+          itemsMap,
+          onClick: () => select(item.id, true),
+        });
+        return;
+      }
       select(item.id, isMultiSelectModifier(e));
       const state = useSceneStore.getState();
       const baselines: Record<string, number> = {};
