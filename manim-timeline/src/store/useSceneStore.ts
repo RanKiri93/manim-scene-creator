@@ -164,6 +164,7 @@ import { migrateItemsToCurrentVersion } from '@/lib/migrateLoadedItems';
 import { migrateSceneDefaultsToV39 } from '@/lib/migrateProjectToV39';
 import { nanoid } from 'nanoid';
 import { addTake, removeTake, takeFromTrack, swapToTake, processingToMatch, type MatchingProcessing } from '@/lib/audioTakes';
+import { isMissingAudioSourceError, originalAudioAssetPath, trimOnProcessedFile } from '@/lib/audioReprocess';
 import { migrateSceneDefaultsToV45 } from '@/lib/migrateProjectToV45';
 import { migrateSceneDefaultsToV46 } from '@/lib/migrateProjectToV46';
 import { frameWidthFor, setActiveVideoFormat } from '@/lib/constants';
@@ -179,6 +180,30 @@ import {
 } from '@/lib/projectFragment';
 
 enableMapSet();
+
+/**
+ * Run a processing step on the clip's raw recording `original` when it differs from the current
+ * file (see audioReprocess.ts); `runCurrent` processes the current file instead. Falls back to the
+ * current file when the original is no longer on the measure server (e.g. a project opened on
+ * another computer). `fromOriginal` is false only for that fallback.
+ */
+async function processFromOriginal<T>(
+  original: string | null,
+  current: string | null,
+  runOnPath: (sourcePath: string) => Promise<T>,
+  runCurrent: () => Promise<T>,
+): Promise<{ result: T; fromOriginal: boolean; input: string | null }> {
+  if (original && original !== current) {
+    try {
+      return { result: await runOnPath(original), fromOriginal: true, input: original };
+    } catch (err) {
+      if (!isMissingAudioSourceError(err)) throw err;
+      console.warn('Original recording is not on the measure server; processing the current file:', original);
+    }
+    return { result: await runCurrent(), fromOriginal: false, input: current };
+  }
+  return { result: await runCurrent(), fromOriginal: true, input: current };
+}
 
 const INITIAL_FRAME_CONFIG = defaultFrames();
 
@@ -2135,8 +2160,10 @@ export const useSceneStore = create<SceneStore>()(
               });
               audioUrl = toUrl(res.file_path);
               assetRelPath = res.file_path;
-              duration = Math.max(0.01, res.duration);
+              // Same timing as the recording: keep its measured (trimmed) length.
+              duration = Math.max(0.01, Math.min(duration, res.duration));
               processingMeta = {
+                originalAssetRelPath: file_path,
                 cleaned: {
                   targetLufs: want.targetLufs,
                   sourceAssetRelPath: file_path,
@@ -2156,8 +2183,9 @@ export const useSceneStore = create<SceneStore>()(
               });
               audioUrl = toUrl(res.file_path);
               assetRelPath = res.file_path;
-              duration = Math.max(0.01, res.duration);
+              duration = Math.max(0.01, Math.min(duration, res.duration));
               processingMeta = {
+                originalAssetRelPath: file_path,
                 normalized: {
                   targetLufs: want.targetLufs,
                   sourceAssetRelPath: file_path,
@@ -2192,41 +2220,49 @@ export const useSceneStore = create<SceneStore>()(
         const baseUrl = get().measureConfig.url;
         const track = get().audioItems.find((a) => a.id === id);
         if (!track) return;
+        const meta = track.audioProcessing;
+        const targetLufs = options?.targetLufs ?? -16;
+
+        // A cleaned clip is re-cleaned from its recording at the new loudness (same settings), so
+        // normalizing never stacks a second gain + limiter on the cleaned file.
+        if (meta?.cleaned && !meta.matchedEq) {
+          await get().processAudioTrack(id, {
+            targetLufs,
+            truePeak: options?.truePeak,
+            lra: options?.lra,
+            highpassHz: meta.cleaned.highpassHz,
+            denoise: meta.cleaned.denoise,
+            compress: meta.cleaned.compress,
+          });
+          return;
+        }
 
         const prevRel = track.assetRelPath?.trim();
         const serverRel = measureServerRelativeAudioPath(track);
         const oldAudioUrl = track.audioUrl;
+        // An EQ-matched clip is normalized as it is (the match can't be redone without its reference).
+        const original = meta?.matchedEq ? null : originalAudioAssetPath(meta);
+        const levels = { targetLufs: options?.targetLufs, truePeak: options?.truePeak, lra: options?.lra };
 
-        let result;
-        if (serverRel) {
-          result = await normalizeAudio(baseUrl, {
-            sourcePath: serverRel,
-            targetLufs: options?.targetLufs,
-            truePeak: options?.truePeak,
-            lra: options?.lra,
-          });
-        } else {
-          const resp = await fetch(track.audioUrl);
-          if (!resp.ok) {
-            throw new Error(`Could not read audio for normalization (HTTP ${resp.status})`);
-          }
-          const blob = await resp.blob();
-          const filename =
-            deriveAudioAssetRelPath(track).split('/').pop() || 'audio.webm';
-          result = await normalizeAudio(baseUrl, {
-            file: blob,
-            filename,
-            targetLufs: options?.targetLufs,
-            truePeak: options?.truePeak,
-            lra: options?.lra,
-          });
-        }
+        const { result, fromOriginal, input } = await processFromOriginal(
+          original,
+          serverRel,
+          (sourcePath) => normalizeAudio(baseUrl, { sourcePath, ...levels }),
+          async () => {
+            if (serverRel) return normalizeAudio(baseUrl, { sourcePath: serverRel, ...levels });
+            const resp = await fetch(track.audioUrl);
+            if (!resp.ok) {
+              throw new Error(`Could not read audio for normalization (HTTP ${resp.status})`);
+            }
+            const blob = await resp.blob();
+            const filename = deriveAudioAssetRelPath(track).split('/').pop() || 'audio.webm';
+            return normalizeAudio(baseUrl, { file: blob, filename, ...levels });
+          },
+        );
 
         const root = baseUrl.replace(/\/$/, '');
         const fp = result.file_path;
         const newAudioUrl = `${root}${fp.startsWith('/') ? '' : '/'}${fp}`;
-
-        const targetLufs = options?.targetLufs ?? -16;
 
         set((s) => {
           const t = s.audioItems.find((a) => a.id === id);
@@ -2240,12 +2276,15 @@ export const useSceneStore = create<SceneStore>()(
           }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
-          t.duration = Math.max(0.01, result.duration);
+          Object.assign(t, trimOnProcessedFile(t, result.duration));
           t.audioProcessing = {
-            ...t.audioProcessing,
+            // From the recording, an earlier normalize no longer applies (an EQ match stays).
+            ...(fromOriginal && !meta?.matchedEq ? {} : t.audioProcessing),
+            originalAssetRelPath:
+              original ?? meta?.originalAssetRelPath ?? prevRel ?? serverRel ?? undefined,
             normalized: {
               targetLufs,
-              sourceAssetRelPath: prevRel ?? serverRel ?? undefined,
+              sourceAssetRelPath: input ?? prevRel ?? undefined,
               measuredInputLufs: result.measured_input_lufs ?? undefined,
               measuredOutputLufs: result.measured_output_lufs ?? undefined,
               processedAt: new Date().toISOString(),
@@ -2262,41 +2301,35 @@ export const useSceneStore = create<SceneStore>()(
         const prevRel = track.assetRelPath?.trim();
         const serverRel = measureServerRelativeAudioPath(track);
         const oldAudioUrl = track.audioUrl;
+        const original = originalAudioAssetPath(track.audioProcessing);
 
         const denoise = options?.denoise ?? false;
         const compress = options?.compress ?? true;
         const highpassHz = options?.highpassHz ?? 80;
+        const chain = {
+          targetLufs: options?.targetLufs,
+          truePeak: options?.truePeak,
+          lra: options?.lra,
+          highpassHz,
+          denoise,
+          compress,
+        };
 
-        let result;
-        if (serverRel) {
-          result = await processAudio(baseUrl, {
-            sourcePath: serverRel,
-            targetLufs: options?.targetLufs,
-            truePeak: options?.truePeak,
-            lra: options?.lra,
-            highpassHz,
-            denoise,
-            compress,
-          });
-        } else {
-          const resp = await fetch(track.audioUrl);
-          if (!resp.ok) {
-            throw new Error(`Could not read audio for cleanup (HTTP ${resp.status})`);
-          }
-          const blob = await resp.blob();
-          const filename =
-            deriveAudioAssetRelPath(track).split('/').pop() || 'audio.webm';
-          result = await processAudio(baseUrl, {
-            file: blob,
-            filename,
-            targetLufs: options?.targetLufs,
-            truePeak: options?.truePeak,
-            lra: options?.lra,
-            highpassHz,
-            denoise,
-            compress,
-          });
-        }
+        const { result, fromOriginal, input } = await processFromOriginal(
+          original,
+          serverRel,
+          (sourcePath) => processAudio(baseUrl, { sourcePath, ...chain }),
+          async () => {
+            if (serverRel) return processAudio(baseUrl, { sourcePath: serverRel, ...chain });
+            const resp = await fetch(track.audioUrl);
+            if (!resp.ok) {
+              throw new Error(`Could not read audio for cleanup (HTTP ${resp.status})`);
+            }
+            const blob = await resp.blob();
+            const filename = deriveAudioAssetRelPath(track).split('/').pop() || 'audio.webm';
+            return processAudio(baseUrl, { file: blob, filename, ...chain });
+          },
+        );
 
         const root = baseUrl.replace(/\/$/, '');
         const fp = result.file_path;
@@ -2315,12 +2348,15 @@ export const useSceneStore = create<SceneStore>()(
           }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
-          t.duration = Math.max(0.01, result.duration);
+          Object.assign(t, trimOnProcessedFile(t, result.duration));
           t.audioProcessing = {
-            ...t.audioProcessing,
+            // From the recording, earlier steps (normalize, EQ match) no longer apply.
+            ...(fromOriginal ? {} : t.audioProcessing),
+            originalAssetRelPath:
+              original ?? t.audioProcessing?.originalAssetRelPath ?? prevRel ?? serverRel ?? undefined,
             cleaned: {
               targetLufs,
-              sourceAssetRelPath: prevRel ?? serverRel ?? undefined,
+              sourceAssetRelPath: input ?? prevRel ?? undefined,
               measuredInputLufs: result.measured_input_lufs ?? undefined,
               measuredOutputLufs: result.measured_output_lufs ?? undefined,
               measuredInputNoiseFloorDb:
@@ -2368,8 +2404,28 @@ export const useSceneStore = create<SceneStore>()(
         const serverRel = measureServerRelativeAudioPath(track);
         const oldAudioUrl = track.audioUrl;
 
+        // Re-matching starts from the file under the previous match, not from the matched file.
+        const underMatch = track.audioProcessing?.matchedEq?.sourceAssetRelPath?.trim() || null;
+        let matchedFromUnder = false;
         let result;
-        if (serverRel) {
+        if (underMatch && underMatch !== serverRel) {
+          try {
+            result = await matchEq(baseUrl, {
+              referencePath: refRel,
+              sourcePath: underMatch,
+              targetLufs: options?.targetLufs,
+              truePeak: options?.truePeak,
+              lra: options?.lra,
+              maxGainDb: options?.maxGainDb,
+            });
+            matchedFromUnder = true;
+          } catch (err) {
+            if (!isMissingAudioSourceError(err)) throw err;
+          }
+        }
+        if (result) {
+          /* matched from the file under the previous match */
+        } else if (serverRel) {
           result = await matchEq(baseUrl, {
             referencePath: refRel,
             sourcePath: serverRel,
@@ -2414,14 +2470,16 @@ export const useSceneStore = create<SceneStore>()(
           }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
-          t.duration = Math.max(0.01, result.duration);
+          Object.assign(t, trimOnProcessedFile(t, result.duration));
           t.audioProcessing = {
             ...t.audioProcessing,
+            originalAssetRelPath:
+              originalAudioAssetPath(t.audioProcessing) ?? prevRel ?? serverRel ?? undefined,
             matchedEq: {
               targetLufs,
               referenceId: refId,
               referenceAssetRelPath: refRel,
-              sourceAssetRelPath: prevRel ?? serverRel ?? undefined,
+              sourceAssetRelPath: (matchedFromUnder ? underMatch : null) ?? prevRel ?? serverRel ?? undefined,
               measuredInputLufs: result.measured_input_lufs ?? undefined,
               measuredOutputLufs: result.measured_output_lufs ?? undefined,
               bands: result.bands,

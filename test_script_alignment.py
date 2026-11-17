@@ -4,7 +4,9 @@ import numpy as np
 
 import measure_server
 from measure_server import (
+    _LIMITER_MAX_DB,
     _align_script_to_word_timings,
+    _peak_compressor_threshold_db,
     _script_match_ratio,
     _script_words,
     _snap_boundaries_to_onsets,
@@ -250,3 +252,19 @@ def test_script_match_ratio_measures_how_much_of_the_script_was_heard():
     assert _script_match_ratio("$x^2$", heard) is None
 
 
+
+def test_peak_compressor_not_needed_when_limiter_only_trims_peaks():
+    # -20 LUFS with peaks at -6: +4 dB gain puts them at -2, 0.5 dB over a -1.5 ceiling.
+    assert _peak_compressor_threshold_db(-20.0, -6.0, -16.0, -1.5) is None
+
+
+def test_peak_compressor_for_a_quiet_take_with_sharp_peaks():
+    # As recorded: -28 LUFS, peaks at -4 dBTP. Raising it to -16 alone would limit 9.5 dB.
+    t = _peak_compressor_threshold_db(-28.0, -4.0, -16.0, -1.5)
+    # Only the loudest syllables (10 dB over the speech loudness) are compressed.
+    assert t == -18.0
+    assert _LIMITER_MAX_DB < 9.5
+
+
+def test_peak_compressor_skips_silence():
+    assert _peak_compressor_threshold_db(-70.0, -40.0, -16.0, -1.5) is None

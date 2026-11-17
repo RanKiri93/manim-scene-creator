@@ -183,6 +183,11 @@ export interface AudioMatchEqMeta {
 }
 
 export interface AudioProcessingMeta {
+  /**
+   * The raw recording (`assets/audio/...`) every processing step starts from, so re-processing
+   * never stacks on an already-processed file. Missing in older projects (see audioReprocess.ts).
+   */
+  originalAssetRelPath?: string;
   normalized?: AudioNormalizationMeta;
   /** Set when the clip ran through the full cleanup chain (recordings auto-clean on import). */
   cleaned?: AudioCleanupMeta;
