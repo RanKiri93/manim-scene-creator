@@ -270,6 +270,13 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
     () => cameraPosePreviewAtTime(currentTime, itemsMap, frames, startFrameId, deletedPreviewIds),
     [currentTime, itemsMap, frames, startFrameId, deletedPreviewIds],
   );
+  // Playback always shows the authored camera; starting it also leaves Free view, so pausing
+  // keeps showing that camera instead of jumping back to an old free view (often empty, black).
+  const [playbackSeen, setPlaybackSeen] = useState(isPlaying);
+  if (playbackSeen !== isPlaying) {
+    setPlaybackSeen(isPlaying);
+    if (isPlaying && viewMode === 'free') setViewMode('follow');
+  }
   const effectiveCameraPose = useMemo(
     () => isPlaying || viewMode === 'follow'
       ? cameraPose
@@ -980,6 +987,8 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
             const dxPx = pos.x - p.startX;
             const dyPx = pos.y - p.startY;
             if (Math.abs(dxPx) + Math.abs(dyPx) > 2) didPanRef.current = true;
+            // A click on the empty stage (e.g. to deselect) is not a pan: stay in Follow view.
+            if (!didPanRef.current) return;
             setFreeWidth(effectiveCameraPose.width);
             setViewMode('free');
             setFreeOffset({
