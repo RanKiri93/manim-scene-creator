@@ -76,3 +76,24 @@ export function planRippleShift(
         : null,
   };
 }
+
+/**
+ * Insert here and push: clips just added at the playhead (`added`) get room. Every other clip on
+ * any track that starts at or after the earliest added clip moves later by the added block's length
+ * (earliest start to latest end), with the markers after it. Clips that start earlier stay, even if
+ * they run across that point. Null when nothing was added or the block has no length.
+ */
+export function planInsertPush(
+  itemSpans: readonly SurgerySpan[],
+  audioSpans: readonly SurgerySpan[],
+  markers: readonly TimelineMarker[] | undefined,
+  added: ReadonlySet<string>,
+): RipplePlan | null {
+  const block = itemSpans.filter((s) => added.has(s.id));
+  if (block.length === 0) return null;
+  const pivot = Math.min(...block.map((s) => s.start));
+  const delta = Math.max(...block.map((s) => s.end)) - pivot;
+  if (!(delta > TIMELINE_SURGERY_EPS)) return null;
+  const rest = itemSpans.filter((s) => !added.has(s.id));
+  return planRippleShift(rest, audioSpans, markers, pivot, delta, 'all');
+}

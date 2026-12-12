@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planRippleShift, rippleScopeFor } from './rippleShift';
+import { planInsertPush, planRippleShift, rippleScopeFor } from './rippleShift';
 import type { SurgerySpan } from './timelineSurgery';
 
 const span = (id: string, start: number, end: number): SurgerySpan => ({ id, start, end, label: id });
@@ -69,5 +69,32 @@ describe('planRippleShift', () => {
     const p = planRippleShift([span('x', 2, 3)], [], undefined, 2, -10, 'all');
     expect(p.delta).toBeCloseTo(-2);
     expect(p.itemUpdates).toEqual([{ id: 'x', startTime: 0 }]);
+  });
+});
+
+describe('planInsertPush', () => {
+  it('pushes every clip at or after the inserted block by its length, on every track, with the markers', () => {
+    const withNew = [...items, span('new', 2, 3.5)];
+    const p = planInsertPush(withNew, audio, markers, new Set(['new']))!;
+    expect(p.delta).toBe(1.5);
+    expect(p.itemUpdates).toEqual([
+      { id: 'b', startTime: 3.5 },
+      { id: 'c', startTime: 7.5 },
+    ]);
+    expect(p.audioUpdates).toEqual([{ id: 'n2', startTime: 5.5 }]);
+    expect(p.markers?.map((m) => [m.id, m.time])).toEqual([
+      ['m1', 1],
+      ['m2', 8],
+    ]);
+  });
+  it('makes room for a block of several new clips (an axes and its plot)', () => {
+    const withNew = [...items, span('axes', 6, 8), span('plot', 7, 9)];
+    const p = planInsertPush(withNew, [], undefined, new Set(['axes', 'plot']))!;
+    expect(p.delta).toBe(3);
+    expect(p.itemUpdates).toEqual([{ id: 'c', startTime: 9 }]);
+  });
+  it('does nothing when no clip was added or the new clip has no length', () => {
+    expect(planInsertPush(items, audio, markers, new Set())).toBeNull();
+    expect(planInsertPush([...items, span('z', 4, 4)], audio, markers, new Set(['z']))).toBeNull();
   });
 });

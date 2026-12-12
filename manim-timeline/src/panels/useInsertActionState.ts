@@ -10,7 +10,8 @@ import { itemClipDisplayName } from '@/lib/itemDisplayName';
 import { resolveGraphFollowSelection } from '@/lib/graphMotion';
 import { describeAnimationTargets, resolveAnimationTargets } from '@/lib/targetScope';
 import type { SceneItem, TargetAnimationMode } from '@/types/scene';
-import type { InsertActionDef, InsertActionId, InsertGroupId } from './insertActions';
+import { insertWithPush } from '@/store/insertWithPush';
+import { canInsertWithPush, type InsertActionDef, type InsertActionId, type InsertGroupId } from './insertActions';
 
 export type InsertActionState = {
   title: string;
@@ -123,6 +124,15 @@ export function useInsertActionState() {
     textToSpeech: actions.openAudioTts,
   };
 
+  /**
+   * Run an insert action. `push` (Shift held): make room for the new clip by moving everything that
+   * starts at or after it later. Without Shift it inserts without moving anything.
+   */
+  const runInsert = (id: InsertActionId, push = false) => {
+    if (push && canInsertWithPush(id)) insertWithPush(run[id]);
+    else run[id]();
+  };
+
   const fitsSelection = (can: boolean) => ({ active: can, dimmed: hasSelection && !can });
 
   /** Which objects the clip will act on (same rule as the add actions), said on the button. */
@@ -176,5 +186,5 @@ export function useInsertActionState() {
     }
   };
 
-  return { run, stateFor, groupHints, hasAnyAnimationTarget, selectedItems };
+  return { run, runInsert, stateFor, groupHints, hasAnyAnimationTarget, selectedItems };
 }

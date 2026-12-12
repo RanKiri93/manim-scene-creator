@@ -25,7 +25,9 @@ import {
   focusRing,
 } from '@/components/ui';
 import {
+  canInsertWithPush,
   INSERT_GROUPS,
+  INSERT_PUSH_HINT,
   INSERT_SUBGROUP_LABELS,
   insertActionsInGroup,
   type InsertActionDef,
@@ -100,7 +102,8 @@ function ToolButton({
 }: {
   /** Longer description: native tooltip when expanded, second line of the rail label when collapsed. */
   title: string;
-  onClick: () => void;
+  /** `push`: Shift was held (insert here and push the clips after it). */
+  onClick: (push: boolean) => void;
   children: ReactNode;
   label?: string;
   collapsed: boolean;
@@ -135,9 +138,9 @@ function ToolButton({
       aria-expanded={flyoutId ? !!open : undefined}
       aria-controls={flyoutId && open ? flyoutId : undefined}
       title={collapsed ? undefined : title}
-      onClick={() => {
+      onClick={(e) => {
         hideTip();
-        if (!disabled) onClick();
+        if (!disabled) onClick(e.shiftKey);
       }}
       onMouseEnter={collapsed ? showTip : undefined}
       onFocus={collapsed ? showTip : undefined}
@@ -234,7 +237,7 @@ export default function AddObjectToolbar({
   collapsed: boolean;
   onToggleCollapsed: () => void;
 }) {
-  const { run, stateFor, groupHints, hasAnyAnimationTarget } = useInsertActionState();
+  const { runInsert, stateFor, groupHints, hasAnyAnimationTarget } = useInsertActionState();
 
   // ---- Flyout (collapsed rail only) ----
   const [openGroup, setOpenGroup] = useState<FlyoutId | null>(null);
@@ -326,8 +329,8 @@ export default function AddObjectToolbar({
     closeFlyout(false);
   };
 
-  const runFromFlyout = (id: InsertActionId) => {
-    run[id]();
+  const runFromFlyout = (id: InsertActionId, push: boolean) => {
+    runInsert(id, push);
     if (!pinned) closeFlyout(true);
   };
 
@@ -351,10 +354,10 @@ export default function AddObjectToolbar({
     const prev = focusBeforeSearch.current;
     if (prev?.isConnected) prev.focus({ preventScroll: true });
   }, []);
-  const runFromSearch = (id: InsertActionId) => {
+  const runFromSearch = (id: InsertActionId, push: boolean) => {
     closeSearch();
     if (id === 'shape') toggleGroup('shapes');
-    else run[id]();
+    else runInsert(id, push);
   };
 
   useEffect(() => {
@@ -376,8 +379,8 @@ export default function AddObjectToolbar({
         key={def.id}
         collapsed={collapsed && !inFlyout}
         label={def.label}
-        title={opensPicker ? 'Shape: pick one, then draw it on the canvas' : st.title}
-        onClick={opensPicker ? () => toggleGroup('shapes') : inFlyout ? () => runFromFlyout(def.id) : run[def.id]}
+        title={opensPicker ? 'Shape: pick one, then draw it on the canvas' : canInsertWithPush(def.id) ? `${st.title}. ${INSERT_PUSH_HINT}` : st.title}
+        onClick={opensPicker ? () => toggleGroup('shapes') : inFlyout ? (push) => runFromFlyout(def.id, push) : (push) => runInsert(def.id, push)}
         active={st.active}
         dimmed={st.dimmed}
         disabled={st.disabled}

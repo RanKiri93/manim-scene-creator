@@ -2,7 +2,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from '@/lib/cx';
 import { focusRing } from '@/components/ui';
 import { itemClipDisplayName } from '@/lib/itemDisplayName';
-import { INSERT_ACTIONS, type InsertActionDef, type InsertSubgroupId } from '@/panels/insertActions';
+import { canInsertWithPush, INSERT_ACTIONS, INSERT_PUSH_HINT, type InsertActionDef, type InsertSubgroupId } from '@/panels/insertActions';
 import { InsertActionIcon } from '@/panels/insertIcons';
 import { truncLabel, useInsertActionState } from '@/panels/useInsertActionState';
 import { placeAboveAnchor, type AnchorRect } from './selectionAnchor';
@@ -23,7 +23,7 @@ export default function SelectionAnimateBar({
   containerWidth: number;
   containerHeight: number;
 }) {
-  const { run, stateFor, selectedItems } = useInsertActionState();
+  const { runInsert, stateFor, selectedItems } = useInsertActionState();
   const barRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -75,8 +75,8 @@ export default function SelectionAnimateBar({
               key={def.id}
               type="button"
               aria-label={def.id === 'fitObject' ? 'Fit camera to this' : def.label}
-              title={stateFor(def).title}
-              onClick={run[def.id]}
+              title={canInsertWithPush(def.id) ? `${stateFor(def).title}. ${INSERT_PUSH_HINT}` : stateFor(def).title}
+              onClick={(e) => runInsert(def.id, e.shiftKey)}
               className={cx(
                 'flex size-8 items-center justify-center rounded-ctl text-chalk-dim transition-colors hover:bg-raised hover:text-chalk [&_svg]:size-[18px]',
                 focusRing,

@@ -19,7 +19,8 @@ export default function InsertSearch({
   stateFor,
 }: {
   onClose: () => void;
-  onRun: (id: InsertActionId) => void;
+  /** `push`: Shift held (Shift+Enter or Shift+click): insert here and push the clips after it. */
+  onRun: (id: InsertActionId, push: boolean) => void;
   stateFor: (def: InsertActionDef) => InsertActionState;
 }) {
   const [query, setQuery] = useState('');
@@ -44,9 +45,9 @@ export default function InsertSearch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  const choose = (def: InsertActionDef | undefined) => {
+  const choose = (def: InsertActionDef | undefined, push = false) => {
     if (!def || stateFor(def).disabled) return;
-    onRun(def.id);
+    onRun(def.id, push);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -57,7 +58,7 @@ export default function InsertSearch({
       setActiveIndex((active + step + results.length) % results.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      choose(results[active]);
+      choose(results[active], e.shiftKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -106,7 +107,7 @@ export default function InsertSearch({
               title={st.title}
               onMouseMove={() => setActiveIndex(i)}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(def)}
+              onClick={(e) => choose(def, e.shiftKey)}
               className={cx(
                 'grid cursor-pointer grid-cols-[18px_1fr_auto] items-center gap-2.5 rounded-ctl px-2 py-1.5 text-body [&_svg]:size-[18px]',
                 i === active ? 'bg-raised text-chalk' : 'text-chalk-dim',
@@ -133,7 +134,7 @@ export default function InsertSearch({
         )}
       </ul>
       <p className="m-0 px-2 pt-0.5 text-meta text-chalk-faint">
-        ↑ ↓ to choose · Enter to insert · Esc to close
+        ↑ ↓ to choose · Enter to insert · Shift+Enter to insert and push the rest later · Esc to close
       </p>
     </div>
   );

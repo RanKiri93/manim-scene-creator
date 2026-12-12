@@ -138,3 +138,24 @@ export function searchInsertActions(query: string): InsertActionDef[] {
     .sort((x, y) => x.r - y.r || x.i - y.i)
     .map((x) => x.a);
 }
+
+/**
+ * Actions that make their clip later (a file picker, drawing on the canvas, choosing a region, the
+ * audio dialogs): Shift cannot push for them, so they do not offer it.
+ */
+const ADDS_LATER: ReadonlySet<InsertActionId> = new Set([
+  'image',
+  'shape',
+  'zoomRegion',
+  'recordAudio',
+  'uploadAudio',
+  'textToSpeech',
+]);
+
+/** Shift+click (Shift+Enter in search) inserts this at the playhead and pushes the clips after it. */
+export function canInsertWithPush(id: InsertActionId): boolean {
+  return !ADDS_LATER.has(id);
+}
+
+/** Tooltip line for actions that can push. */
+export const INSERT_PUSH_HINT = 'Shift+click: insert here and push everything after it later';
