@@ -185,6 +185,21 @@ function delayedPathRows(
   return rows;
 }
 
+/**
+ * Mobjects a move / path / rotate clip acts on, comma-separated. Same objects as an exit, but a
+ * multi-segment text line is the line itself: the exit form `*line_3` unpacks it for
+ * `FadeOut(*line_3)` and would make `*line_3.animate.shift(…)`, which is not valid Python.
+ */
+function transformTargetsForExport(target: SceneItem, idToVarName: Map<ItemId, string>): string | null {
+  const expr = resolveExitTargetsForExport(target, idToVarName, 'exit');
+  if (!expr) return null;
+  return expr
+    .split(',')
+    .map((s: string) => s.trim().replace(/^\*/, ''))
+    .filter(Boolean)
+    .join(', ');
+}
+
 function firstTargetMobExprForPath(
   target: SceneItem,
   idToVarName: Map<ItemId, string>,
@@ -197,7 +212,7 @@ function firstTargetMobExprForPath(
     const axVar = idToVarName.get(target.axesId);
     return axVar ? `${axVar}_vf_${pythonOverlaySuffix(target.id)}` : null;
   }
-  const expr = resolveExitTargetsForExport(target, idToVarName, 'exit');
+  const expr = transformTargetsForExport(target, idToVarName);
   const first = expr?.split(',').map((s: string) => s.trim()).filter(Boolean)[0];
   return first ?? null;
 }
@@ -325,7 +340,7 @@ export function targetAnimationRowAnimParts(
       const b = animateExpr(`${streamsVar}`, `shift(${vec})`, lazy);
       return [`AnimationGroup(${a}, ${b}, lag_ratio=0)`];
     }
-    const expr = resolveExitTargetsForExport(tgt, idToVarName, 'exit');
+    const expr = transformTargetsForExport(tgt, idToVarName);
     if (!expr) return null;
     const parts = movePartsForTarget(expr, dx, dy, lazy);
     return parts.length > 0 ? parts : null;
@@ -355,7 +370,7 @@ export function targetAnimationRowAnimParts(
       const stM = `MoveAlongPath(${streamsVar}, ${pathVarName})`;
       return [`AnimationGroup(${vfM}, ${stM}, lag_ratio=0)`];
     }
-    const expr = resolveExitTargetsForExport(tgt, idToVarName, 'exit');
+    const expr = transformTargetsForExport(tgt, idToVarName);
     if (!expr) return null;
     const ps = expr.split(',').map((s: string) => s.trim()).filter(Boolean);
     if (ps.length === 0) return null;
@@ -384,7 +399,7 @@ export function targetAnimationRowAnimParts(
     if (tgt.kind === 'graphField') {
       return rotateRowGraphField(tgt, ang, idToVarName, lazy);
     }
-    const expr = resolveExitTargetsForExport(tgt, idToVarName, 'exit');
+    const expr = transformTargetsForExport(tgt, idToVarName);
     if (!expr) return null;
     const parts = expr.split(',').map((s: string) => s.trim()).filter(Boolean);
     if (parts.length === 0) return null;

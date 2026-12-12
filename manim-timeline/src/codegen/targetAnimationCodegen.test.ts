@@ -23,6 +23,25 @@ function mapOf(...items: SceneItem[]): Map<string, SceneItem> {
 }
 
 describe('formatTargetAnimationClipPlay', () => {
+  it('moves, rotates and paths a multi-segment text line as one mobject (no `*` unpacking)', () => {
+    const line = createTextLine(defaultSceneDefaults(), 0); line.id = 'tl';
+    line.raw = 'אם $x$ אז';
+    line.segments = [
+      { text: 'אם ', isMath: false, color: '#ffffff', bold: false, italic: false },
+      { text: 'x', isMath: true, color: '#00FFFF', bold: false, italic: false },
+      { text: ' אז', isMath: false, color: '#ffffff', bold: false, italic: false },
+    ];
+    const vars = new Map([['tl', 'line_3']]);
+    const move = createTargetAnimation('move', [line.id], 1, 0.8); move.targets[0] = { targetId: line.id, dx: 0, dy: 2 };
+    const moved = formatTargetAnimationClipPlay(move, '', vars, mapOf(line, move));
+    expect(moved).toContain('self.play(line_3.animate.shift(2.000000 * UP)');
+    expect(moved).not.toContain('*line_3');
+    const rotate = createTargetAnimation('rotate', [line.id], 1, 1); rotate.targets[0] = { targetId: line.id, angleDeg: 30 };
+    expect(formatTargetAnimationClipPlay(rotate, '', vars, mapOf(line, rotate))).not.toContain('*line_3');
+    const path = createTargetAnimation('path', [line.id], 1, 1);
+    expect(formatTargetAnimationClipPlay(path, '', vars, mapOf(line, path))).toContain('MoveAlongPath(line_3,');
+  });
+
   it('emits a constant-speed graph-follow as an arc-length table matching the preview', () => {
     const axes = createAxes(defaultSceneDefaults(), 0); axes.id = 'ga';
     const plot = createGraphPlot(axes.id, 0); plot.id = 'gp'; plot.fn = { ...plot.fn, jsExpr: 'x*x', pyExpr: 'x**2' };
