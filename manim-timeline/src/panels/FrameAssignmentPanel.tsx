@@ -2,6 +2,7 @@ import { createFrame } from '@/store/factories';
 import { useSceneStore } from '@/store/useSceneStore';
 import type { SceneItem } from '@/types/scene';
 import { frameAtCell, frameDisplayName } from '@/lib/frameGrid';
+import { canPinToScreen } from '@/lib/screenPins';
 
 interface FrameAssignmentPanelProps {
   item: SceneItem;
@@ -83,6 +84,21 @@ export default function FrameAssignmentPanel({ item }: FrameAssignmentPanelProps
           Active: {frameDisplayName(frames.find((f) => f.id === activeFrameId), frames)}
         </span>
       </div>
+      {canPinToScreen(item) && (
+        <label
+          className="mt-2 flex items-center gap-2"
+          title="Stays where it is on screen while the camera moves to other frames (a box around only pinned objects is pinned too)"
+        >
+          <input
+            type="checkbox"
+            checked={'pinnedToScreen' in item && item.pinnedToScreen === true}
+            onChange={(e) =>
+              updateItem(item.id, { pinnedToScreen: e.target.checked ? true : undefined } as Partial<typeof item>)
+            }
+          />
+          Pin to screen
+        </label>
+      )}
     </div>
   );
 }

@@ -31,6 +31,7 @@ import { registerLoopToolEnv } from '@/agent/loop/env';
 import { renderDraftFrame } from '@/agent/loop/manimFrame';
 import { measureLine } from '@/services/measureClient';
 import { cameraPoseAtTime } from '@/lib/camera';
+import { isPinnedToScreen, screenPinCanvasGroup, screenPinMapping } from '@/lib/screenPins';
 import { cameraCropRect, captureStageRect, withProposalsAsFinal } from './agentSnapshot';
 import { useResolvedPositions } from './hooks/useResolvedPosition';
 import { FRAME_W, FRAME_H } from '@/lib/constants';
@@ -324,6 +325,18 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
     };
   }, [boardView, frames, size.width, size.height, followTransform]);
   const contentTransform = boardView ? boardTransform : followTransform;
+  // Pinned objects stay put on screen only while the view follows the camera; the board overview
+  // and free view show them on their own frame, where they are edited.
+  const followsCamera = !boardView && (isPlaying || viewMode === 'follow');
+  const screenPinFor = useCallback(
+    (item: SceneItem) => {
+      if (!followsCamera || !isPinnedToScreen(item, itemsMap)) return null;
+      const home = item.kind === 'surroundingRect' ? itemsMap.get(item.targetIds[0]!) ?? item : item;
+      const mapping = screenPinMapping(frameOffsetForItem(home), effectiveCameraPose);
+      return screenPinCanvasGroup(mapping, size.width, size.height);
+    },
+    [followsCamera, itemsMap, frameOffsetForItem, effectiveCameraPose, size.width, size.height],
+  );
   const authoringContext = useMemo<CameraAuthoringContext>(() => ({
     time: currentTime,
     frameIds: frames.map((frame) => frame.id).join('|'),
@@ -1348,7 +1361,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                     }
                   : null;
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={playbackBlink}
@@ -1419,7 +1432,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 // Uncreate un-draws the shape (Create backwards) instead of fading it.
                 const outShape = uncreateAsUndraw(exitPreviewForTarget(item.id, currentTime, itemsMap));
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
                     <PlaybackWrap
                       exit={outShape.exit}
                       blink={bShape}
@@ -1459,7 +1472,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 // exit fade inside PlaybackWrap, agent-preview dimming outside.
                 const introImg = imageIntroOpacity(item, currentTime, itemsMap, audioItems);
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={bImg}
@@ -1495,7 +1508,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 const partial = matrixBlinkIsPartial(item, currentTime, itemsMap);
                 const wrapBlink = bMat && (partial || bMat.row.mode === 'color') ? { ...bMat, scaleMultiplier: 1, colorMix: 0 } : bMat;
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={wrapBlink}
@@ -1526,7 +1539,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
               // Export plays FadeIn / Create over its run time; selected and paused, it stays whole.
               const introSr = selectedIds.has(sr.id) && !isPlaying ? null : surroundIntroPreview(sr, currentTime, itemsMap);
               return (
-                <PreviewWrap key={sr.id} itemId={sr.id} op={previewOps.get(sr.id)}>
+                <PreviewWrap key={sr.id} itemId={sr.id} op={previewOps.get(sr.id)} pin={screenPinFor(sr)}>
                   <PlaybackWrap
                     exit={exitPreviewForTarget(sr.id, currentTime, itemsMap)}
                     blink={bSr}
@@ -1684,15 +1697,26 @@ function PlaybackWrap({
 function PreviewWrap({
   itemId,
   op,
+  pin,
   children,
 }: {
   itemId: ItemId;
   op: PreviewOp | undefined;
+  /** Screen pin (`screenPinCanvasGroup`): keeps a pinned object in place on screen. */
+  pin?: { x: number; y: number; scale: number } | null;
   children: React.ReactNode;
 }) {
   const opacity = !op ? 1 : op === 'delete' ? 0.3 : 0.55;
   return (
-    <Group id={canvasItemNodeId(itemId)} opacity={opacity} listening={op !== 'delete'}>
+    <Group
+      id={canvasItemNodeId(itemId)}
+      opacity={opacity}
+      listening={op !== 'delete'}
+      x={pin?.x ?? 0}
+      y={pin?.y ?? 0}
+      scaleX={pin?.scale ?? 1}
+      scaleY={pin?.scale ?? 1}
+    >
       {children}
     </Group>
   );

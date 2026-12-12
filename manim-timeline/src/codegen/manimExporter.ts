@@ -1,4 +1,5 @@
 import { isAngleMark, isBoundShape, isConnectorShape } from '@/lib/shapeAnchors';
+import { formatScreenPinsSetup, pinnedItemsForExport, screenPinsHelperSource } from './screenPinsCodegen';
 import { anyEditedAudio, audioClipHelperSource, pySoundCall } from './audioClipCodegen';
 import { RIEMANN_MAX_COUNT } from '@/lib/riemann';
 import { FRAME_H, VIDEO_FORMAT_RATIOS, frameWidthFor } from '@/lib/constants';
@@ -511,7 +512,9 @@ function exportManimCodeInner(
 
   validateNextToExportOrder(flat, itemsMap, frameIdFor);
 
-  const needsNumpy = flat.some(leafNeedsNumpy);
+  // Pinned objects only need carrying when the camera can move.
+  const screenPinned = movingCameraRequired ? pinnedItemsForExport(items, itemsMap) : [];
+  const needsNumpy = flat.some(leafNeedsNumpy) || screenPinned.length > 0;
   const needsEmbeddedImageData = flat.some(
     (it): it is ImageItem => it.kind === 'image' && imageNeedsEmbeddedDataHelper(it),
   );
@@ -1077,6 +1080,15 @@ function exportManimCodeInner(
   if (movingCameraRequired) {
     playStr += formatCameraFrameInitialization(cameraSchedule, playPad);
   }
+  playStr += formatScreenPinsSetup(
+    screenPinned.flatMap((it) => {
+      const varName = idToVarName.get(it.id);
+      if (!varName || surroundsBuiltLate.has(it.id)) return [];
+      const homeOf = it.kind === 'surroundingRect' ? itemsMap.get(it.targetIds[0]!) ?? it : it;
+      return [{ varName, home: frameCenterById(frames, frameIdFor(homeOf)) }];
+    }),
+    playPad,
+  );
   playStr += generateSceneStartStaticAdds(flat, items, idToVarName, base);
 
   const emitLeafPlay = (
@@ -1267,6 +1279,8 @@ function exportManimCodeInner(
       const sv = idToVarName.get(sr.id);
       if (sv && surroundsBuiltLate.has(sr.id)) {
         playStr += generateSurroundingRectPosBlock(sr, sv, idToVarName, itemsMap, base);
+        // Built around pinned objects already carried to the camera: pinned from where it is.
+        if (screenPinned.some((it) => it.id === sr.id)) playStr += `${playPad}_screen_pins.add_here(${sv})\n`;
       }
     };
     for (const vc of visualClustersInGroup) {
@@ -1501,7 +1515,9 @@ function exportManimCodeInner(
   if (!options.fullFile) {
     const waitHelper = usesTimelineWait ? `${timelineWaitHelperSource()}\n` : '';
     const cameraSnippet = movingCameraRequired ? `${cameraExportPreconditionNote()}\n` : '';
-    const cameraHelper = cameraItems.length > 0 ? `${cameraPoseAnimationHelperSource()}\n` : '';
+    const cameraHelper =
+      (cameraItems.length > 0 ? `${cameraPoseAnimationHelperSource()}\n` : '') +
+      (screenPinned.length > 0 ? `${screenPinsHelperSource()}\n` : '');
     const pathSnippet = needsDelayedPathHelper ? `${delayedTargetPathHelperSource()}\n` : '';
     const hasGraphDots = items.some((it) => it.kind === 'graphDot');
     const hasCoordinateDots = items.some((it) => it.kind === 'graphDot' && it.dot.showCoordinates);
@@ -1559,6 +1575,9 @@ function exportManimCodeInner(
   }
   if (cameraItems.length > 0) {
     header += '\n\n' + cameraPoseAnimationHelperSource(0);
+  }
+  if (screenPinned.length > 0) {
+    header += '\n\n' + screenPinsHelperSource(0);
   }
   if (needsDelayedPathHelper) {
     header += '\n\n' + delayedTargetPathHelperSource(0);

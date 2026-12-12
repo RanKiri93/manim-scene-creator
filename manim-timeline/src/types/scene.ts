@@ -341,6 +341,13 @@ interface SceneItemBase extends TimeSpan, SpatialTransform, WordAnchored {
   frameId?: ItemId;
   posSteps: PosStep[];
   /**
+   * Pinned to the screen: the object stays where it sits when the camera views its own frame,
+   * however the camera moves or zooms (a pinned theorem statement beside the proof while the
+   * proof moves on along the board). Text lines, shapes, images and matrices; a surrounding
+   * rectangle is pinned when all its targets are. Omitted = on the board like everything else.
+   */
+  pinnedToScreen?: boolean;
+  /**
    * When true, the object is on screen from the first frame (`t=0`): preview shows it immediately
    * and export uses `self.add(...)` instead of an intro animation. Requires `startTime === 0`.
    */
