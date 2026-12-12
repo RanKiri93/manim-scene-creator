@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { generateLineDef, generateLinePlay, generateLinePos, pickAudioTrackForClip } from './lineCodegen';
+import { generateLineDef, generateLinePlay, generateLinePos, pickAudioTrackForClip, textLineWriteFadePlayExpr } from './lineCodegen';
+import { createSegmentStyle, createTextLine, defaultSceneDefaults } from '@/store/factories';
 import { AUDIO_BINDING_NONE } from '@/lib/audioBinding';
 import type { AudioTrackItem, MeasureResult, TextLineItem } from '@/types/scene';
 
@@ -332,5 +333,26 @@ describe('generateLineDef language options', () => {
         '    font_size=36, hebrew_font="Alef", base_dir="ltr", english_font="Latin Modern Roman",\n' +
         ')\n',
     );
+  });
+});
+
+describe('write time per segment', () => {
+  it('writes each segment for a time that follows its length', () => {
+    const d = defaultSceneDefaults();
+    const line = createTextLine(d, 0);
+    line.segments = [
+      createSegmentStyle('נקבע ', false, d),
+      createSegmentStyle('x', true, d),
+      createSegmentStyle(' יש קיום ויחידות לכל תנאי התחלה', false, d),
+    ];
+    const expr = textLineWriteFadePlayExpr('line_1', line, 3, null);
+    const rts = [...expr.matchAll(/Write\(line_1\[\d\], run_time=([\d.]+)\)/g)].map((m) => Number(m[1]));
+    expect(rts).toHaveLength(3);
+    // Weights 5, 2 and 26 of 33: a lone x no longer gets the same third as the sentence.
+    expect(rts[0]).toBeCloseTo((3 * 5) / 33, 5);
+    expect(rts[1]).toBeCloseTo((3 * 2) / 33, 5);
+    expect(rts[2]).toBeCloseTo((3 * 26) / 33, 5);
+    // The total is stated, so float sums of the parts cannot add a frame.
+    expect(expr).toMatch(/, run_time=3\.000000\)$/);
   });
 });

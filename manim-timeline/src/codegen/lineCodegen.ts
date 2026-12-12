@@ -488,6 +488,15 @@ export function lineExitAnimTarget(varName: string, item: TextLineItem): string 
   return item.segments.length > 1 ? `*${varName}` : varName;
 }
 
+/**
+ * `, run_time=…` for a segment `Succession`: its parts summed in floating point can land a hair
+ * past the total (0.875 + 0.3 + 0.525 = 1.7000000000000002), and Manim counts one more frame
+ * for it. Stating the total keeps the frame count that of a single `Write` of the same length.
+ */
+function successionRunTime(total: number): string {
+  return `, run_time=${(Math.round(total * 1e6) / 1e6).toFixed(6)}`;
+}
+
 function fmtSegRt(sec: number): string {
   const x = !Number.isFinite(sec) || sec <= 0 ? 0.01 : sec;
   return x.toFixed(6);
@@ -522,6 +531,7 @@ export function textLineWriteFadePlayExpr(
   const animSecs = getSegmentAnimSec(item.segments, animOnlySec);
   const denom = animOnlySec > 1e-12 ? animOnlySec : 1;
   const parts: string[] = [];
+  let total = 0;
   for (let i = 0; i < n; i++) {
     const perSegRt =
       recordedRunTime != null
@@ -532,12 +542,14 @@ export function textLineWriteFadePlayExpr(
         ? `FadeIn(${varName}[${i}], run_time=${fmtSegRt(perSegRt)})`
         : `Write(${varName}[${i}], run_time=${fmtSegRt(perSegRt)})`,
     );
+    total += perSegRt;
     const w = item.segments[i]?.waitAfterSec;
     if (w != null && w > 0) {
       parts.push(`Wait(${w.toFixed(4)})`);
+      total += Number(w.toFixed(4));
     }
   }
-  return `Succession(${parts.join(', ')})`;
+  return `Succession(${parts.join(', ')}${successionRunTime(total)})`;
 }
 
 /** Concurrent `AnimationGroup` branch: stagger + segment waits + optional audio tail Wait. */
@@ -584,6 +596,7 @@ export function textLineConcurrentWriteFadeExpr(
   const animSecs = getSegmentAnimSec(item.segments, animOnlySec);
   const denom = animOnlySec > 1e-12 ? animOnlySec : 1;
   const parts: string[] = [`Wait(${wStr})`];
+  let total = Number(wStr);
   for (let i = 0; i < n; i++) {
     const perSegRt =
       recordedRunTime != null
@@ -594,12 +607,15 @@ export function textLineConcurrentWriteFadeExpr(
         ? `FadeIn(${varName}[${i}], run_time=${fmtSegRt(perSegRt)})`
         : `Write(${varName}[${i}], run_time=${fmtSegRt(perSegRt)})`,
     );
+    total += perSegRt;
     const w = item.segments[i]?.waitAfterSec;
     if (w != null && w > 0) {
       parts.push(`Wait(${w.toFixed(4)})`);
+      total += Number(w.toFixed(4));
     }
   }
-  return `Succession(${parts.join(', ')}${tailArg})`;
+  if (recorded && tailSec > 1e-9) total += Number(fmtSegRt(tailSec));
+  return `Succession(${parts.join(', ')}${tailArg}${successionRunTime(total)})`;
 }
 
 /**

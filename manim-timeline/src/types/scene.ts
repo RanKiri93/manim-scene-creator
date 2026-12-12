@@ -89,7 +89,8 @@ export interface SegmentStyle {
   /** Optional pause (seconds) after this segment in timeline + export; omitted or ≤0 = none. */
   waitAfterSec?: number;
   /**
-   * Optional seconds for this segment's Write/FadeIn run_time; omitted = equal share of line `duration`.
+   * Optional seconds for this segment's Write/FadeIn run_time; omitted = a share of the line's
+   * `duration` in proportion to the segment's length (`segmentWriteWeight`).
    * Sum of resolved per-segment anim times should match the line's animation-only `duration`.
    */
   animSec?: number;

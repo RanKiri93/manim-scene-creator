@@ -5,6 +5,7 @@ import {
   applyWaitEdgeResize,
   getSegmentAnimSec,
   normalizeSegmentAnimStyles,
+  segmentWriteWeight,
   scaleSegmentAnimForLineDuration,
   setSegmentAnimSecAtIndex,
   shiftAnimBoundaryFromBaseline,
@@ -39,6 +40,39 @@ describe('getSegmentAnimSec', () => {
     expect(a[1]).toBeCloseTo(1, 5);
     expect(a[2]).toBeCloseTo(1, 5);
     expect(a.reduce((x, y) => x + y, 0)).toBeCloseTo(3, 5);
+  });
+});
+
+describe('split by length', () => {
+  it('weighs a segment by its glyphs, not its TeX source', () => {
+    expect(segmentWriteWeight({ text: 'x', isMath: true })).toBe(2);
+    expect(segmentWriteWeight({ text: '\\frac{a}{b}', isMath: true })).toBe(3);
+    expect(segmentWriteWeight({ text: 'x_0\\in I', isMath: true })).toBe(5);
+    expect(segmentWriteWeight({ text: 'נקבע ', isMath: false })).toBe(5);
+    expect(segmentWriteWeight({ text: 'אב \\\\ גד', isMath: false })).toBe(5);
+    expect(segmentWriteWeight({ text: ' ', isMath: false })).toBe(0.25);
+  });
+
+  it('gives a sentence more time than a lone symbol', () => {
+    const s = [seg({ text: 'נקבע ' }), seg({ text: 'x', isMath: true }), seg({ text: ' יש קיום ויחידות לכל תנאי התחלה' })];
+    const a = getSegmentAnimSec(s, 3);
+    expect(a.reduce((x, y) => x + y, 0)).toBeCloseTo(3, 9);
+    expect(a[1]).toBeLessThan(0.3);
+    expect(a[2]).toBeGreaterThan(2);
+    expect(a[0]).toBeGreaterThan(a[1]!);
+  });
+
+  it('shares what is left after explicit times by length too', () => {
+    const s = [seg({ text: 'אב', animSec: 1 }), seg({ text: 'x', isMath: true }), seg({ text: 'אבגדהוז' })];
+    const a = getSegmentAnimSec(s, 3);
+    expect(a[0]).toBeCloseTo(1, 9);
+    expect(a[1]! / a[2]!).toBeCloseTo(2 / 8, 9);
+  });
+
+  it('keeps the default length split implicit', () => {
+    const s = [seg({ text: 'נקבע ' }), seg({ text: 'x', isMath: true })];
+    const out = normalizeSegmentAnimStyles(s.map((x, i) => ({ ...x, animSec: getSegmentAnimSec(s, 2)[i] })), 2);
+    expect(out.every((x) => x.animSec === undefined)).toBe(true);
   });
 });
 

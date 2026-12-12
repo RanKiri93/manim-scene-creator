@@ -3,9 +3,39 @@ import type { SegmentStyle } from '@/types/scene';
 /** Matches timeline resize minimum for text-line animation budget. */
 export const MIN_TEXTLINE_SEGMENT_ANIM_SEC = 0.01;
 
+/** TeX commands that place or style other glyphs and draw nothing themselves. */
+const LAYOUT_COMMANDS = new Set([
+  'frac', 'dfrac', 'tfrac', 'sqrt', 'left', 'right', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr',
+  'Bigl', 'Bigr', 'mathrm', 'mathbf', 'mathit', 'mathcal', 'mathbb', 'mathsf', 'boldsymbol',
+  'text', 'textbf', 'operatorname', 'displaystyle', 'textstyle', 'limits', 'nolimits', 'quad',
+  'qquad', 'hspace', 'vspace', 'color', 'textcolor', 'overline', 'underline', 'hat', 'bar',
+  'tilde', 'vec', 'dot', 'ddot', 'en', 'he', 'phantom', 'begin', 'end', 'boxed', 'blacksquare',
+]);
+
+/**
+ * How much there is to write in a segment: about one per glyph (a Hebrew letter, a digit, a
+ * symbol such as `\alpha` or `\leq`), plus one so a one-letter segment still gets a moment.
+ * Whitespace-only segments weigh almost nothing.
+ */
+export function segmentWriteWeight(seg: Pick<SegmentStyle, 'text' | 'isMath'>): number {
+  const glyphs = seg.text
+    .replace(/\\\\(\[[^\]]*\])?/g, ' ')
+    .replace(/\\([a-zA-Z]+)/g, (_m, name: string) => (LAYOUT_COMMANDS.has(name) ? ' ' : '#'))
+    .replace(/\\./g, ' ')
+    .replace(/[\s{}^_$&]/g, '').length;
+  return glyphs === 0 ? 0.25 : glyphs + 1;
+}
+
+/** Shares `total` among `weights` in proportion. */
+function shareByWeight(weights: readonly number[], total: number): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  return sum > 1e-12 ? weights.map((w) => (total * w) / sum) : weights.map(() => total / weights.length);
+}
+
 /**
  * Resolved Write/FadeIn duration per segment (seconds), summing to `duration`.
- * Omitted `animSec` shares the remainder equally among segments without an explicit value.
+ * Segments without an explicit `animSec` share the time left in proportion to how much each has
+ * to write ({@link segmentWriteWeight}): a sentence takes longer than a lone `$x$`.
  */
 export function getSegmentAnimSec(
   segments: readonly SegmentStyle[],
@@ -25,12 +55,9 @@ export function getSegmentAnimSec(
   const freeCount = raw.filter((v) => v === null).length;
   const hasCustom = freeCount < n;
 
-  if (!hasCustom) {
-    return Array.from({ length: n }, () => D / n);
-  }
-
-  if (freeCount * MIN > D + 1e-9) {
-    return Array.from({ length: n }, () => D / n);
+  const weights = segments.map(segmentWriteWeight);
+  if (!hasCustom || freeCount * MIN > D + 1e-9) {
+    return withMinimum(shareByWeight(weights, D), D);
   }
 
   let sumSpecified = 0;
@@ -54,11 +81,11 @@ export function getSegmentAnimSec(
   }
 
   if (freeCount > 0) {
-    const rem = D - sumSpecified;
-    const perFree = Math.max(MIN, rem / freeCount);
-    for (let i = 0; i < n; i++) {
-      if (raw[i] == null) out[i] = perFree;
-    }
+    const freeIdx = Array.from({ length: n }, (_, i) => i).filter((i) => raw[i] == null);
+    const shares = shareByWeight(freeIdx.map((i) => weights[i]!), Math.max(freeCount * MIN, D - sumSpecified));
+    freeIdx.forEach((i, j) => {
+      out[i] = Math.max(MIN, shares[j]!);
+    });
   }
 
   const drift = D - out.reduce((a, b) => a + b, 0);
@@ -67,8 +94,20 @@ export function getSegmentAnimSec(
   return out;
 }
 
+/** Lifts every share to the minimum, taking the difference from the largest share. */
+function withMinimum(shares: number[], total: number): number[] {
+  const out = shares.map((x) => Math.max(MIN_TEXTLINE_SEGMENT_ANIM_SEC, x));
+  const extra = out.reduce((a, b) => a + b, 0) - total;
+  if (extra > 1e-12) {
+    const big = out.indexOf(Math.max(...out));
+    out[big] = Math.max(MIN_TEXTLINE_SEGMENT_ANIM_SEC, out[big]! - extra);
+  }
+  return out;
+}
+
 /**
- * Attach `animSec` only when the split is not uniform; otherwise clear `animSec` on all segments.
+ * Attach `animSec` only when the split differs from the default (by length); otherwise clear
+ * `animSec` on all segments.
  */
 export function normalizeSegmentAnimStyles(
   segments: readonly SegmentStyle[],
@@ -77,10 +116,10 @@ export function normalizeSegmentAnimStyles(
   const n = segments.length;
   if (n === 0) return [...segments];
   const arr = getSegmentAnimSec(segments, duration);
-  const equal = duration / n;
+  const byDefault = getSegmentAnimSec(segments.map((s) => ({ ...s, animSec: undefined })), duration);
   const allEqual =
     duration < 1e-12 ||
-    arr.every((a) => Math.abs(a - equal) < 1e-4 * Math.max(1, equal));
+    arr.every((a, i) => Math.abs(a - byDefault[i]!) < 1e-4 * Math.max(1, byDefault[i]!));
   return segments.map((s, i) => ({
     ...s,
     animSec: allEqual ? undefined : arr[i],
@@ -89,7 +128,7 @@ export function normalizeSegmentAnimStyles(
 
 /**
  * When the line's animation `duration` changes, scale existing custom splits proportionally.
- * If no custom `animSec`, returns segments unchanged (equal split remains implicit).
+ * If no custom `animSec`, returns segments unchanged (the default split by length remains implicit).
  */
 export function scaleSegmentAnimForLineDuration(
   segments: readonly SegmentStyle[],
