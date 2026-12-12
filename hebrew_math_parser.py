@@ -32,6 +32,8 @@ from enum import Enum, auto
 LANGS = ("he", "en")
 _WRAPPERS = {"en": "\\en{", "he": "\\he{"}
 _GROUP_CMD = {"en": "\\textenglish", "he": "\\texthebrew"}
+# A ``\\`` line break (optionally ``\\[len]``) in a text segment; captured so it is kept as written.
+_LINE_BREAK = re.compile(r"(?<!\\)(\\\\(?:\[[^\]]*\])?)")
 
 
 # ── Segment types ────────────────────────────────────────────────────
@@ -413,7 +415,27 @@ def _assemble_line(segments: list[Segment], base_lang: str, piece, prefix: str =
             if foreign is not None:
                 pieces.append(_GROUP_CMD[foreign] + "{")
             group_lang = foreign
-        pieces.append(piece(idx, seg))
+        if not seg.is_text:
+            pieces.append(piece(idx, seg))
+            continue
+        # A line break goes between the segment's groups, never inside one: a new line that
+        # starts inside a colour group loses the spaces around the next math, and a
+        # ``\phantom`` box cannot break at all.
+        parts = _LINE_BREAK.split(seg.content)
+        for j in range(0, len(parts), 2):
+            if j > 0:
+                if group_lang is not None:
+                    pieces.append("}")
+                pieces.append(parts[j - 1])
+                if group_lang is not None:
+                    pieces.append(_GROUP_CMD[group_lang] + "{")
+            text = parts[j]
+            if len(parts) > 1:
+                # Like ``\\`` itself: no space survives either side of the break.
+                text = text.lstrip() if j > 0 else text
+                text = text.rstrip() if j < len(parts) - 1 else text
+            if text or len(parts) == 1:
+                pieces.append(piece(idx, Segment(text, seg.seg_type, seg.lang)))
     if group_lang is not None:
         pieces.append("}")
     body = "".join(pieces)

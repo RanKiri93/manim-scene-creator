@@ -5,6 +5,7 @@ from hebrew_math_parser import (
     SegmentType,
     classify_segments,
     generate_phantom_source,
+    generate_tagged_source,
     parse_segments,
     reconstruct_line,
 )
@@ -255,4 +256,22 @@ def test_phantom_ltr_line_uses_english_environment():
     segs = parse_segments(r"x \he{א}", "en")
     assert generate_phantom_source(segs, visible=0, base_lang="en") == (
         r"\begin{english}x \texthebrew{\phantom{א}}\end{english}"
+    )
+
+
+def test_line_break_sits_between_segment_groups():
+    # A break inside a phantom box cannot break, and one inside a colour group loses the spaces
+    # around the next math: each piece gets its own group, the break goes between them.
+    segs = classify_segments("אב \\\\ גד ", "$y$", " הו")
+    assert generate_phantom_source(segs, visible=1) == (
+        r"\phantom{אב}\\\phantom{גד }$y$\phantom{ הו}"
+    )
+    tagged = generate_tagged_source(segs)
+    assert tagged.startswith("\\leavevmode{\\color[RGB]{1,37,91}{}אב}\\\\{\\color[RGB]{1,37,91}{}גד }")
+
+
+def test_line_break_in_a_foreign_run_closes_and_reopens_the_run():
+    segs = parse_segments(r"אם \en{one \\[2pt] two} אז", "he")
+    assert generate_phantom_source(segs, visible=0) == (
+        r"אם \textenglish{\phantom{one}}\\[2pt]\textenglish{\phantom{two}}\phantom{ אז}"
     )
