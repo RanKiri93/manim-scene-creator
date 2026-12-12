@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildExportParts, parseSegments } from './texUtils';
+import { buildExportParts, parseSegments, texLineBreaks } from './texUtils';
 import type { SegmentStyle, TextBaseDir } from '@/types/scene';
 
 function plainStyles(raw: string, baseDir: TextBaseDir = 'rtl'): SegmentStyle[] {
@@ -49,5 +49,23 @@ describe('buildExportParts escaped dollar', () => {
       String.raw`המחיר הוא \$5 ולא `,
       '$x$',
     ]);
+  });
+});
+
+describe('line breaks typed in the source', () => {
+  it('turns a newline into a LaTeX line break', () => {
+    expect(texLineBreaks('שורה ראשונה\nשורה שנייה')).toBe(String.raw`שורה ראשונה \\ שורה שנייה`);
+    expect(texLineBreaks('א  \r\n  ב')).toBe(String.raw`א \\ ב`);
+  });
+  it('keeps a break that was typed out as \\\\ (no empty line)', () => {
+    expect(texLineBreaks('א \\\\\nב')).toBe('א \\\\\nב');
+    expect(texLineBreaks(' \\\\\nעם מקדמים')).toBe(' \\\\\nעם מקדמים');
+  });
+  it('still breaks after an escaped backslash pair that is not a break (\\\\\\ is \\\\ + \\)', () => {
+    expect(texLineBreaks('א\\\\\\\nב')).toBe('א\\\\\\ \\\\ ב');
+  });
+  it('breaks text parts only: a newline inside math stays whitespace', () => {
+    const raw = 'אם\n$x\n+1$ אז';
+    expect(buildExportParts(raw, plainStyles(raw))).toEqual([String.raw`אם \\ `, '$x\n+1$', ' אז']);
   });
 });

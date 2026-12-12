@@ -1,5 +1,5 @@
 import type { SegmentStyle, TextBaseDir } from '@/types/scene';
-import { baseLangOf, LANG_WRAPPER, parseSegments } from '@/lib/textSegments';
+import { baseLangOf, LANG_WRAPPER, mapSourceNewlines, parseSegments } from '@/lib/textSegments';
 
 export {
   baseLangOf,
@@ -43,6 +43,15 @@ export function wrapSegmentForTex(
 }
 
 /**
+ * A newline typed in a text line's source is a line break: it becomes ` \\ ` in the LaTeX, unless
+ * the text before it already ends in `\\` (the break was typed out). For text parts only: in math a
+ * newline stays whitespace.
+ */
+export function texLineBreaks(text: string): string {
+  return mapSourceNewlines(text, ' \\\\ ');
+}
+
+/**
  * Build per-segment LaTeX parts for HebrewMathLine(...) multi-arg constructor.
  * A segment in a language other than the base is wrapped as a whole part (`\en{…}`), which
  * hebrew_math_parser.classify_segments reads back.
@@ -57,7 +66,7 @@ export function buildExportParts(
   return parsed.map((p, i) => {
     const st = segments[i] ?? p;
     const wrapped = wrapSegmentForTex(
-      p.text,
+      p.isMath ? p.text : texLineBreaks(p.text),
       p.isMath,
       'bold' in st ? st.bold : false,
       'italic' in st ? st.italic : false,

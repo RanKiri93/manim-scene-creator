@@ -157,6 +157,26 @@ export function parseSegments(raw: string, baseDir: TextBaseDir = 'rtl'): RawSeg
   return segments.length ? segments : [{ text: raw || '', isMath: false, lang: baseLang }];
 }
 
+/** A newline with the spaces and tabs around it, as typed in a text line's source. */
+const SOURCE_NEWLINE = /[ \t]*\r?\n[ \t]*/g;
+
+/** Whether `before` (text up to a newline) already ends in a typed-out LaTeX break `\\`. */
+function endsInTexBreak(before: string): boolean {
+  return /(^|[^\\])(\\\\)+$/.test(before.replace(/\s+$/, ''));
+}
+
+/**
+ * Replace each newline in a text line's source (with the spaces around it): a newline right after a
+ * typed `\\` is kept as `kept`, any other newline becomes `replacement`. Export turns newlines into
+ * line breaks with it; the v47 migration turns old newlines (which LaTeX read as spaces) into spaces.
+ */
+export function mapSourceNewlines(text: string, replacement: string, kept = '\n'): string {
+  if (!text.includes('\n')) return text;
+  return text.replace(SOURCE_NEWLINE, (_m, offset: number, whole: string) =>
+    endsInTexBreak(whole.slice(0, offset)) ? kept : replacement,
+  );
+}
+
 /** Rebuild source markup: math in `$…$`, runs in another language re-wrapped as one `\en{…}`. */
 export function reconstructLine(segments: RawSegment[], baseDir: TextBaseDir = 'rtl'): string {
   const baseLang = baseLangOf(baseDir);

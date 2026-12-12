@@ -291,6 +291,12 @@ describe('generateLineDef language options', () => {
     return { ...textLine([{ kind: 'absolute' }]), raw, segments: [], ...patch };
   }
 
+  it('emits a newline typed in the source as a LaTeX line break', () => {
+    expect(generateLineDef(withRaw('מד"ר ליניארית\nעם מקדמים רציפים'), 'line_1', 0)).toContain(
+      String.raw`"מד\"ר ליניארית \\\\ עם מקדמים רציפים"`,
+    );
+  });
+
   it('emits no direction or English font for a default Hebrew line', () => {
     expect(generateLineDef(withRaw('שלום'), 'line_1', 8)).toBe(
       '        line_1 = HebrewMathLine(\n' +

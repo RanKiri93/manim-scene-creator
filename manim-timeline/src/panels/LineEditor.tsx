@@ -217,6 +217,7 @@ export default function LineEditor({ item }: LineEditorProps) {
               : 'Hebrew text with $math$ and \\en{English}…'
           }
         />
+        <p className="m-0 mt-0.5 text-meta text-chalk-faint">Enter starts a new line in the video too (outside $…$).</p>
         {foreignRuns.length > 0 && (
           <div className="mt-1 flex items-start gap-2">
             <p className="flex-1 text-meta text-warn" dir="auto">

@@ -32,6 +32,7 @@ import { migrateItemsToV41 } from '@/lib/migrateProjectToV41';
 import { migrateItemsToV42 } from '@/lib/migrateProjectToV42';
 import { migrateItemsToV43 } from '@/lib/migrateProjectToV43';
 import { migrateItemsToV44 } from '@/lib/migrateProjectToV44';
+import { migrateItemsToV47 } from '@/lib/migrateProjectToV47';
 import type { SceneItem } from '@/types/scene';
 
 /** Run the same item migrations as full project load, up to current schema. */
@@ -129,6 +130,9 @@ export function migrateItemsToCurrentVersion(
   }
   if (fileVersion < 44) {
     migrated = migrateItemsToV44(migrated);
+  }
+  if (fileVersion < 47) {
+    migrated = migrateItemsToV47(migrated);
   }
   return migrated;
 }
