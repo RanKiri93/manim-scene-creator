@@ -181,5 +181,16 @@ export function useDragSnap({ itemId, posSteps, canvasToManim, gridSnap = null, 
     [itemId, canvasToManim, textSnap],
   );
 
-  return { onDragStart, onDragMove, onDragEnd, isDragging, draggable };
+  /** A click selects the object, like a drag does. Clicks that place a point go on to the stage. */
+  const onClick = useCallback(
+    (e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+      const s = useSceneStore.getState();
+      if (s.targetAnimationPathCapture || s.polylinePointCaptureId) return;
+      e.cancelBubble = true;
+      select(itemId, 'shiftKey' in e.evt && isMultiSelectModifier(e.evt));
+    },
+    [itemId, select],
+  );
+
+  return { onDragStart, onDragMove, onDragEnd, onClick, isDragging, draggable };
 }

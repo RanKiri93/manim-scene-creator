@@ -23,6 +23,8 @@ import {
   remapFragmentItemsInPlace,
 } from '@/lib/projectFragment';
 import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
+import { collectBlobUrls } from '@/lib/projectAssetUrls';
+import { projectContentKey } from '@/lib/projectContentKey';
 
 export interface SceneRenderMeta {
   fingerprint: string;
@@ -52,6 +54,38 @@ function payloadFromDiskScene(sf: ProjectSceneFile): SceneDiskPayload {
 
 export function snapshotEditorToDiskPayload(): SceneDiskPayload {
   return useSceneStore.getState().toSceneDiskPayload();
+}
+
+let lastKey: { of: unknown[]; key: string } | null = null;
+
+/** {@link projectContentKey} of the project as it is now. Free to call when nothing changed (playback). */
+export function currentProjectContentKey(): string {
+  const { sceneIds, sceneTabNames, idleScenes, activeSceneId, copilotNotes } = useProjectScenesStore.getState();
+  const { defaults, frames, startFrameId, items, audioItems, audioBed, measureConfig } = useSceneStore.getState();
+  const of = [
+    sceneIds, sceneTabNames, idleScenes, activeSceneId, copilotNotes,
+    defaults, frames, startFrameId, items, audioItems, audioBed, measureConfig,
+  ];
+  if (lastKey?.of.every((v, i) => v === of[i])) return lastKey.key;
+  // Store references, not a disk copy, so unchanged parts keep their cached key.
+  const key = projectContentKey({
+    sceneIds,
+    sceneTabNames,
+    idleScenes,
+    activeSceneId,
+    activePayload: {
+      defaults,
+      frames,
+      startFrameId,
+      items: Array.from(items.values()),
+      audioItems,
+      audioBed: audioBed ?? undefined,
+    },
+    measureConfig,
+    copilotNotes,
+  });
+  lastKey = { of, key };
+  return key;
 }
 
 interface ProjectScenesStore {
@@ -176,6 +210,9 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
     const activeScene = multi.scenes.find((s) => s.id === activeId);
     if (!activeScene) return;
 
+    const replacedUrls = collectBlobUrls([snapshotEditorToDiskPayload(), ...Object.values(get().idleScenes)]);
+    for (const url of collectBlobUrls(multi.scenes)) replacedUrls.delete(url);
+
     useSceneStore
       .getState()
       .loadSceneDocument(payloadFromDiskScene(activeScene), fv);
@@ -189,6 +226,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
       sceneRenderMeta: meta,
       copilotNotes: normalizeCopilotNotes(multi.copilotNotes),
     });
+    for (const url of replacedUrls) URL.revokeObjectURL(url);
   },
 
   loadFromLegacyProjectFile: (file) => {

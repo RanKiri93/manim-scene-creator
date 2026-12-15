@@ -212,7 +212,7 @@ export default function GraphNode({
 
   const placement = Boolean(streamPlacementFieldId) && isSelected;
 
-  const { onDragStart, onDragMove, onDragEnd, draggable: baseDraggable } = useDragSnap({
+  const { onDragStart, onDragMove, onDragEnd, onClick, draggable: baseDraggable } = useDragSnap({
     itemId: axes.id,
     posSteps: axes.posSteps,
     canvasToManim,
@@ -1186,7 +1186,7 @@ export default function GraphNode({
       </Group>
 
       {draggable && !hideEditorChrome && (
-        <Group x={axW / 2 - 14} y={-axH / 2 + 14}>
+        <Group x={axW / 2 - 14} y={-axH / 2 + 14} onClick={onClick} onTap={onClick}>
           <Rect
             x={-18}
             y={-18}

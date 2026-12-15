@@ -274,54 +274,6 @@ function isFrameDrawable(item: SceneItem): boolean {
   );
 }
 
-function revokeAudioBlobUrls(tracks: AudioTrackItem[]) {
-  for (const a of tracks) {
-    const u = a.audioUrl;
-    if (typeof u === 'string' && u.startsWith('blob:')) {
-      try {
-        URL.revokeObjectURL(u);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-}
-
-/** Revoke every live `blob:` image URL in the map (used when replacing the scene). */
-function revokeImageBlobUrls(items: Map<ItemId, SceneItem>) {
-  for (const it of items.values()) {
-    if (it.kind !== 'image') continue;
-    if (typeof it.srcUrl === 'string' && it.srcUrl.startsWith('blob:')) {
-      try {
-        URL.revokeObjectURL(it.srcUrl);
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-}
-
-/**
- * Revoke `url` only when no remaining image (other than `exceptId`) uses it.
- * Duplicates share one blob URL, so unconditional revoke would blank siblings.
- */
-function revokeImageBlobUrlIfOrphaned(
-  items: Map<ItemId, SceneItem>,
-  url: string,
-  exceptId?: ItemId,
-) {
-  if (typeof url !== 'string' || !url.startsWith('blob:')) return;
-  for (const [id, it] of items) {
-    if (id === exceptId) continue;
-    if (it.kind === 'image' && it.srcUrl === url) return;
-  }
-  try {
-    URL.revokeObjectURL(url);
-  } catch {
-    /* ignore */
-  }
-}
-
 function cloneAudioBed(bed: AudioBed | null): AudioBed | undefined {
   if (!bed) return undefined;
   return {
@@ -330,18 +282,6 @@ function cloneAudioBed(bed: AudioBed | null): AudioBed | undefined {
     gainDb: bed.gainDb,
     kind: bed.kind,
   };
-}
-
-function revokeAudioBedBlobUrl(bed: AudioBed | null | undefined) {
-  if (!bed) return;
-  const u = bed.audioUrl;
-  if (typeof u === 'string' && u.startsWith('blob:')) {
-    try {
-      URL.revokeObjectURL(u);
-    } catch {
-      /* ignore */
-    }
-  }
 }
 
 function applyServerBedAsset(
@@ -360,7 +300,6 @@ function applyServerBedAsset(
     !file_path.startsWith('http://') &&
     !file_path.startsWith('https://') &&
     file_path.replace(/\\/g, '/').startsWith('assets/audio/');
-  revokeAudioBedBlobUrl(s.audioBed);
   s.audioBed = {
     audioUrl,
     assetRelPath: isServerAsset ? file_path : undefined,
@@ -384,9 +323,8 @@ function runLoadSceneDraft(
   payload: SceneDiskPayload,
   fileVersion: number,
 ): void {
-  revokeAudioBlobUrls(s.audioItems);
-  revokeAudioBedBlobUrl(s.audioBed);
-  revokeImageBlobUrls(s.items);
+  // The outgoing scene's `blob:` sounds and pictures stay alive: it may only be moving to a
+  // background tab. `loadFromNormalizedMulti` releases them when the whole project is replaced.
   s.items = new Map();
   const migrated = migrateItemsToCurrentVersion(
     payload.items as SceneItem[],
@@ -1111,14 +1049,6 @@ export const useSceneStore = create<SceneStore>()(
           const candidate = { ...item, ...patch } as CameraMoveItem;
           if (validateCameraMove(candidate, s.frames).length > 0) return;
         }
-        const prevImageSrc =
-          item.kind === 'image' &&
-          patch &&
-          typeof patch === 'object' &&
-          'srcUrl' in patch &&
-          typeof (patch as { srcUrl?: unknown }).srcUrl === 'string'
-            ? item.srcUrl
-            : null;
         if (
           item.kind === 'shape' &&
           patch &&
@@ -1135,13 +1065,6 @@ export const useSceneStore = create<SceneStore>()(
           typeof patch === 'object' &&
           'audioTrackId' in patch;
         Object.assign(item, patch);
-        if (
-          prevImageSrc != null &&
-          item.kind === 'image' &&
-          item.srcUrl !== prevImageSrc
-        ) {
-          revokeImageBlobUrlIfOrphaned(s.items, prevImageSrc, id);
-        }
         if (audioPatch && 'audioTrackId' in item) {
           dedupeExclusiveAudioOwner(s.items, id, item.audioTrackId);
         }
@@ -1167,9 +1090,6 @@ export const useSceneStore = create<SceneStore>()(
       }),
 
       removeItem: (id) => set((s) => {
-        const doomed = s.items.get(id);
-        const doomedImageSrc =
-          doomed?.kind === 'image' ? doomed.srcUrl : null;
         for (const [eid, ex] of [...s.items.entries()]) {
           if (
             ex.kind === 'exit_animation' &&
@@ -1244,9 +1164,6 @@ export const useSceneStore = create<SceneStore>()(
         s.items.delete(id);
         s.selectedIds.delete(id);
         if (s.inspectedId === id) s.inspectedId = null;
-        if (doomedImageSrc != null) {
-          revokeImageBlobUrlIfOrphaned(s.items, doomedImageSrc, id);
-        }
         if (s.polylinePointCaptureId === id) s.polylinePointCaptureId = null;
         if (
           s.targetAnimationPathCapture?.clipId === id ||
@@ -2239,7 +2156,6 @@ export const useSceneStore = create<SceneStore>()(
 
         const prevRel = track.assetRelPath?.trim();
         const serverRel = measureServerRelativeAudioPath(track);
-        const oldAudioUrl = track.audioUrl;
         // An EQ-matched clip is normalized as it is (the match can't be redone without its reference).
         const original = meta?.matchedEq ? null : originalAudioAssetPath(meta);
         const levels = { targetLufs: options?.targetLufs, truePeak: options?.truePeak, lra: options?.lra };
@@ -2267,13 +2183,6 @@ export const useSceneStore = create<SceneStore>()(
         set((s) => {
           const t = s.audioItems.find((a) => a.id === id);
           if (!t) return;
-          if (typeof oldAudioUrl === 'string' && oldAudioUrl.startsWith('blob:')) {
-            try {
-              URL.revokeObjectURL(oldAudioUrl);
-            } catch {
-              /* ignore */
-            }
-          }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
           Object.assign(t, trimOnProcessedFile(t, result.duration));
@@ -2300,7 +2209,6 @@ export const useSceneStore = create<SceneStore>()(
 
         const prevRel = track.assetRelPath?.trim();
         const serverRel = measureServerRelativeAudioPath(track);
-        const oldAudioUrl = track.audioUrl;
         const original = originalAudioAssetPath(track.audioProcessing);
 
         const denoise = options?.denoise ?? false;
@@ -2339,13 +2247,6 @@ export const useSceneStore = create<SceneStore>()(
         set((s) => {
           const t = s.audioItems.find((a) => a.id === id);
           if (!t) return;
-          if (typeof oldAudioUrl === 'string' && oldAudioUrl.startsWith('blob:')) {
-            try {
-              URL.revokeObjectURL(oldAudioUrl);
-            } catch {
-              /* ignore */
-            }
-          }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
           Object.assign(t, trimOnProcessedFile(t, result.duration));
@@ -2402,7 +2303,6 @@ export const useSceneStore = create<SceneStore>()(
 
         const prevRel = track.assetRelPath?.trim();
         const serverRel = measureServerRelativeAudioPath(track);
-        const oldAudioUrl = track.audioUrl;
 
         // Re-matching starts from the file under the previous match, not from the matched file.
         const underMatch = track.audioProcessing?.matchedEq?.sourceAssetRelPath?.trim() || null;
@@ -2461,13 +2361,6 @@ export const useSceneStore = create<SceneStore>()(
         set((s) => {
           const t = s.audioItems.find((a) => a.id === id);
           if (!t) return;
-          if (typeof oldAudioUrl === 'string' && oldAudioUrl.startsWith('blob:')) {
-            try {
-              URL.revokeObjectURL(oldAudioUrl);
-            } catch {
-              /* ignore */
-            }
-          }
           t.audioUrl = newAudioUrl;
           t.assetRelPath = fp;
           Object.assign(t, trimOnProcessedFile(t, result.duration));
@@ -2593,7 +2486,6 @@ export const useSceneStore = create<SceneStore>()(
 
       removeAudioBed: () =>
         set((s) => {
-          revokeAudioBedBlobUrl(s.audioBed);
           s.audioBed = null;
         }),
 

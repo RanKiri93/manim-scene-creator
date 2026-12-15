@@ -17,6 +17,7 @@ import BlinkAnimationEditor from './BlinkAnimationEditor';
 import TargetAnimationEditor from './TargetAnimationEditor';
 import MatrixStepEditor from './MatrixStepEditor';
 import CameraMoveEditor from './CameraMoveEditor';
+import ArrangeSection from './ArrangeSection';
 import FrameAssignmentPanel from './FrameAssignmentPanel';
 import SurroundingRectEditor from './SurroundingRectEditor';
 import ShapeEditor from './ShapeEditor';
@@ -65,6 +66,7 @@ export default function PropertyPanel() {
     return (
       <aside aria-label="Properties" className={DOCK_CLASS}>
         {dockSwitch}
+        <ArrangeSection />
         <p className="m-0 max-w-[32ch] px-4 pt-4 text-ctl text-chalk-faint">
           Select an item on the stage, in the item list or on the timeline to edit it here.
         </p>
@@ -132,6 +134,7 @@ export default function PropertyPanel() {
   return (
     <aside aria-label="Properties" className={DOCK_CLASS}>
       {dockSwitch}
+      <ArrangeSection />
       <div className="flex shrink-0 items-start gap-2 border-b border-rule pt-2 pr-2 pb-3 pl-4">
         <div className="min-w-0 flex-1">
           <ItemTitle className="text-title">

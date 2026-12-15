@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect, useMemo } from 'react';
-import { useSceneStore, type SceneDiskPayload } from '@/store/useSceneStore';
+import { useState, useCallback, useEffect } from 'react';
+import { useSceneStore } from '@/store/useSceneStore';
 import { useProjectFileStore } from '@/store/useProjectFileStore';
 import {
   downloadMtprojBundle,
@@ -26,7 +26,9 @@ import AudioPanel from '@/panels/AudioPanel';
 import FloatingPanel from '@/components/FloatingPanel';
 import { useAxesPreviewSync } from '@/services/axisPreviewHooks';
 import { useSceneUndoRedo } from '@/hooks/useSceneUndoRedo';
-import { useProjectScenesStore } from '@/store/useProjectScenesStore';
+import { currentProjectContentKey, useProjectScenesStore } from '@/store/useProjectScenesStore';
+import { startRecovery, useRecoveryStore } from '@/services/recovery';
+import RecoveryBanner from '@/components/RecoveryBanner';
 import SceneTabsBar from '@/components/SceneTabsBar';
 import { Button, IconButton, RedoIcon, UndoIcon } from '@/components/ui';
 
@@ -84,47 +86,9 @@ function formatSavedTime(iso: string | null): string {
   return `Saved ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }
 
-function buildProjectContentKeyFromState(): string {
-  const project = useProjectScenesStore.getState();
-  const scene = useSceneStore.getState();
-  const activePayload = scene.toSceneDiskPayload();
-  const scenes = project.sceneIds.map((sid) => ({
-    id: sid,
-    name: project.sceneTabNames[sid] ?? 'Scene',
-    payload: sid === project.activeSceneId
-      ? activePayload
-      : project.idleScenes[sid] ?? null,
-  }));
-  return JSON.stringify({
-    activeSceneId: project.activeSceneId,
-    measureConfig: scene.measureConfig,
-    scenes,
-    ...(project.copilotNotes.length ? { copilotNotes: project.copilotNotes } : {}),
-  });
-}
-
-function buildProjectContentKey(args: {
-  sceneIds: string[];
-  sceneTabNames: Record<string, string>;
-  idleScenes: Record<string, SceneDiskPayload>;
-  activeSceneId: string | null;
-  activePayload: SceneDiskPayload;
-  measureConfig: unknown;
-  copilotNotes: string[];
-}): string {
-  const scenes = args.sceneIds.map((sid) => ({
-    id: sid,
-    name: args.sceneTabNames[sid] ?? 'Scene',
-    payload: sid === args.activeSceneId
-      ? args.activePayload
-      : args.idleScenes[sid] ?? null,
-  }));
-  return JSON.stringify({
-    activeSceneId: args.activeSceneId,
-    measureConfig: args.measureConfig,
-    scenes,
-    ...(args.copilotNotes.length ? { copilotNotes: args.copilotNotes } : {}),
-  });
+/** A recovered `.json` project is saved as a bundle. */
+function bundleName(name: string | null): string | undefined {
+  return name?.replace(/\.(json|mtproj)$/i, '').concat('.mtproj');
 }
 
 function isEditableTargetFocused(): boolean {
@@ -216,6 +180,8 @@ export default function App() {
 
   useEffect(() => {
     useProjectScenesStore.getState().bootstrapIfNeeded();
+    useProjectFileStore.getState().markUntouched(currentProjectContentKey());
+    startRecovery();
   }, []);
 
   const activeFileHandle = useProjectFileStore((s) => s.activeHandle);
@@ -225,56 +191,24 @@ export default function App() {
   const setActiveProjectFile = useProjectFileStore((s) => s.setActiveProjectFile);
   const setActiveTauriPath = useProjectFileStore((s) => s.setActiveTauriPath);
   const clearActiveProjectFile = useProjectFileStore((s) => s.clearActiveProjectFile);
-  const projectSceneIds = useProjectScenesStore((s) => s.sceneIds);
-  const projectSceneTabNames = useProjectScenesStore((s) => s.sceneTabNames);
-  const projectIdleScenes = useProjectScenesStore((s) => s.idleScenes);
-  const projectActiveSceneId = useProjectScenesStore((s) => s.activeSceneId);
-  const projectCopilotNotes = useProjectScenesStore((s) => s.copilotNotes);
-  const currentItems = useSceneStore((s) => s.items);
-  const currentDefaults = useSceneStore((s) => s.defaults);
-  const currentFrames = useSceneStore((s) => s.frames);
-  const currentStartFrameId = useSceneStore((s) => s.startFrameId);
-  const currentAudioItems = useSceneStore((s) => s.audioItems);
-  const currentMeasureConfig = useSceneStore((s) => s.measureConfig);
-  const currentActivePayload = useMemo<SceneDiskPayload>(
-    () => ({
-      defaults: { ...currentDefaults },
-      frames: currentFrames.map((f) => ({ ...f })),
-      startFrameId: currentStartFrameId,
-      items: Array.from(currentItems.values()),
-      audioItems: currentAudioItems.length > 0
-        ? currentAudioItems.map((a) => ({ ...a }))
-        : undefined,
-    }),
-    [currentAudioItems, currentDefaults, currentFrames, currentItems, currentStartFrameId],
-  );
-  const currentContentKey = useMemo(
-    () =>
-      buildProjectContentKey({
-        sceneIds: projectSceneIds,
-        sceneTabNames: projectSceneTabNames,
-        idleScenes: projectIdleScenes,
-        activeSceneId: projectActiveSceneId,
-        activePayload: currentActivePayload,
-        measureConfig: currentMeasureConfig,
-        copilotNotes: projectCopilotNotes,
-      }),
-    [
-      currentActivePayload,
-      currentMeasureConfig,
-      projectCopilotNotes,
-      projectActiveSceneId,
-      projectIdleScenes,
-      projectSceneIds,
-      projectSceneTabNames,
-    ],
-  );
-  const isDirty = savedContentKey == null || savedContentKey !== currentContentKey;
+  const recoveredName = useProjectFileStore((s) => s.recoveredName);
+  const recoveryFailed = useRecoveryStore((s) => s.failed);
+  // Cheap to ask on every store change: unchanged parts of the project keep their key. Both stores
+  // are subscribed because the open scene and the other tabs live apart.
+  const sceneContentKey = useSceneStore(currentProjectContentKey);
+  const projectContentKey = useProjectScenesStore(currentProjectContentKey);
+  const isDirty =
+    savedContentKey != null && (savedContentKey !== sceneContentKey || savedContentKey !== projectContentKey);
   const saveStatusLabel = isDirty
     ? lastSavedAt
       ? `${formatSavedTime(lastSavedAt)} - unsaved changes`
       : 'Unsaved changes'
     : formatSavedTime(lastSavedAt);
+  const recoveryLabel = !isDirty
+    ? ''
+    : recoveryFailed
+      ? ' This browser could not keep a recovery copy, so save often.'
+      : ' A recovery copy is kept in case the window closes.';
 
   const alertPackError = (e: unknown) => {
     if (e instanceof MtprojPackError) {
@@ -293,7 +227,7 @@ export default function App() {
     const project = useProjectScenesStore.getState().toMultiSceneProjectFile();
     const st = useProjectFileStore.getState();
     const markCurrentProjectSaved = () => {
-      st.markSaved(buildProjectContentKeyFromState(), project.savedAt);
+      st.markSaved(currentProjectContentKey(), project.savedAt);
     };
     try {
       if (isTauriRuntime()) {
@@ -304,14 +238,14 @@ export default function App() {
             markCurrentProjectSaved();
             return;
           }
-          const path = await pickTauriMtprojSavePath();
+          const path = await pickTauriMtprojSavePath(bundleName(st.recoveredName));
           if (!path) return;
           setTauri(path);
           await writeMtprojToTauriPath(path, project);
           markCurrentProjectSaved();
           return;
         }
-        const path = await pickTauriMtprojSavePath();
+        const path = await pickTauriMtprojSavePath(bundleName(st.recoveredName));
         if (!path) return;
         setTauri(path);
         await writeMtprojToTauriPath(path, project);
@@ -332,7 +266,7 @@ export default function App() {
         return;
       }
       if (supportsFileSystemAccess()) {
-        const handle = await saveProjectWithPicker(project, 'mtproj');
+        const handle = await saveProjectWithPicker(project, 'mtproj', bundleName(st.recoveredName));
         if (handle) st.setActiveProjectFile(handle, 'mtproj');
         if (handle) markCurrentProjectSaved();
         return;
@@ -356,14 +290,14 @@ export default function App() {
     const st = useProjectFileStore.getState();
     const suggestedName =
       activeFileHandle?.name ??
-      (activeTauriPath ? fileBasename(activeTauriPath) : undefined);
+      (activeTauriPath ? fileBasename(activeTauriPath) : bundleName(st.recoveredName));
     try {
       if (isTauriRuntime()) {
         const path = await pickTauriMtprojSavePath(suggestedName);
         if (!path) return;
         await writeMtprojToTauriPath(path, project);
         st.setActiveTauriPath(path);
-        st.markSaved(buildProjectContentKeyFromState(), project.savedAt);
+        st.markSaved(currentProjectContentKey(), project.savedAt);
         return;
       }
 
@@ -371,12 +305,12 @@ export default function App() {
         const handle = await saveProjectWithPicker(project, 'mtproj', suggestedName);
         if (!handle) return;
         st.setActiveProjectFile(handle, 'mtproj');
-        st.markSaved(buildProjectContentKeyFromState(), project.savedAt);
+        st.markSaved(currentProjectContentKey(), project.savedAt);
         return;
       }
 
       await downloadMtprojBundle(project);
-      st.markSaved(buildProjectContentKeyFromState(), project.savedAt);
+      st.markSaved(currentProjectContentKey(), project.savedAt);
     } catch (e) {
       alertPackError(e);
     }
@@ -449,6 +383,14 @@ export default function App() {
         importFragment(loaded.data, { timeMode: mode });
         return;
       }
+      const saved = useProjectFileStore.getState().savedContentKey;
+      if (
+        saved != null &&
+        saved !== currentProjectContentKey() &&
+        !window.confirm('The open project has unsaved changes, and opening another one drops them. Open it anyway?')
+      ) {
+        return;
+      }
       useProjectScenesStore.getState().loadFromAnyDiskProject(loaded.data);
       if (tauriPath) {
         setActiveTauriPath(tauriPath);
@@ -459,7 +401,7 @@ export default function App() {
       }
       useProjectFileStore
         .getState()
-        .markSaved(buildProjectContentKeyFromState(), loaded.data.savedAt);
+        .markSaved(currentProjectContentKey(), loaded.data.savedAt);
     } catch (e) {
       if (e instanceof MtprojUnpackError) {
         window.alert(e.message);
@@ -469,7 +411,8 @@ export default function App() {
 
   const activeFileLabel =
     activeFileHandle?.name ??
-    (activeTauriPath ? fileBasename(activeTauriPath) : null);
+    (activeTauriPath ? fileBasename(activeTauriPath) : null) ??
+    (recoveredName ? `${recoveredName} (recovered)` : null);
 
   return (
     <div className="h-screen flex flex-col bg-ink text-chalk overflow-hidden">
@@ -480,7 +423,7 @@ export default function App() {
         </h1>
         <div
           className="flex h-5 min-w-0 shrink items-center gap-2 border-l border-rule pl-3 text-ctl text-chalk-dim"
-          title={`${activeFileLabel ?? 'Untitled project'}: ${saveStatusLabel}. ${
+          title={`${activeFileLabel ?? 'Untitled project'}: ${saveStatusLabel}.${recoveryLabel} ${
             isTauriRuntime()
               ? 'Ctrl+S saves; Ctrl+Shift+S opens Save as.'
               : 'Ctrl+S saves; Ctrl+Shift+S opens Save as. Browsers without File System Access download a new .mtproj.'
@@ -538,6 +481,8 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      <RecoveryBanner isDirty={isDirty} />
 
       {/* Main content: list, insert rail, canvas, docked properties; export/audio/Copilot float */}
       <div className="flex flex-1 min-h-0 relative overflow-hidden">

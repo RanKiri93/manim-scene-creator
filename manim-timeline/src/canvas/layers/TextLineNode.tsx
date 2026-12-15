@@ -224,7 +224,7 @@ export default function TextLineNode({
     my: (0.5 - cy / canvasHeight) * FRAME_H - frameOffset.y,
   });
 
-  const { onDragStart, onDragMove, onDragEnd, draggable } = useDragSnap({
+  const { onDragStart, onDragMove, onDragEnd, onClick, draggable } = useDragSnap({
     itemId: item.id,
     posSteps: item.posSteps,
     canvasToManim,
@@ -651,6 +651,8 @@ export default function TextLineNode({
       onDragStart={onDragStart}
       onDragMove={onDragMove}
       onDragEnd={onDragEnd}
+      onClick={onClick}
+      onTap={onClick}
     >
       {/* Bounding box — amber border when constrained (locked) */}
       <Rect

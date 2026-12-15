@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { useRecoveryStore } from '@/services/recovery';
 
 interface Props {
   children: ReactNode;
@@ -31,6 +32,11 @@ export default class ErrorBoundary extends Component<Props, State> {
             The UI crashed while rendering. Open the browser developer console (F12) for the full
             stack trace.
           </p>
+          {!useRecoveryStore.getState().failed && (
+            <p className="text-chalk-dim mb-4">
+              If Try again does not help, reload the page: unsaved work is kept and offered back.
+            </p>
+          )}
           <pre className="bg-ink border border-rule rounded-ctl p-3 overflow-auto text-ctl text-danger whitespace-pre-wrap">
             {this.state.error.message}
           </pre>

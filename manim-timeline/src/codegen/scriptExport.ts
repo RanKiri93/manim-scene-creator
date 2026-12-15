@@ -28,7 +28,8 @@ const GENERIC_AUDIO_LABELS = new Set([
   '',
 ]);
 
-function needsScriptReview(text: string): boolean {
+/** True for an empty script or the label a recording gets when nothing was transcribed. */
+export function hasPlaceholderNarrationText(text: string): boolean {
   const t = text.trim();
   return GENERIC_AUDIO_LABELS.has(t.toLowerCase());
 }
@@ -107,7 +108,7 @@ export function buildAudioScriptMarkdown(
       }
       parts.push('');
       const raw = track.text ?? '';
-      if (needsScriptReview(raw)) {
+      if (hasPlaceholderNarrationText(raw)) {
         parts.push(
           '_Review: replace generic or empty script text with your narration._',
         );
@@ -147,7 +148,7 @@ export function exportAudioScriptToMarkdown(state: {
 }): void {
   const md = buildAudioScriptMarkdown(state.items, state.audioItems);
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-  triggerMarkdownDownload(blob, 'audio_script.md');
+  triggerFileDownload(blob, 'audio_script.md');
 }
 
 function lineHeading(raw: string): string {
@@ -307,14 +308,14 @@ export function exportScriptToMarkdown(state: SceneState): void {
 
   const md = parts.join('\n');
   const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-  triggerMarkdownDownload(blob, 'scene_script.md');
+  triggerFileDownload(blob, 'scene_script.md');
 }
 
 /**
  * Trigger a download without stranding Tauri's WebView2: append the anchor to the
  * DOM and defer the blob revoke so the navigation/download isn't killed mid-flight.
  */
-function triggerMarkdownDownload(blob: Blob, filename: string): void {
+export function triggerFileDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

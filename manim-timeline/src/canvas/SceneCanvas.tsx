@@ -20,13 +20,12 @@ import ImageNode from './layers/ImageNode';
 import MatrixNode from './layers/MatrixNode';
 import { useMeasureMatrices, useMeasureTextLines } from '@/services/measureHooks';
 import { matrixBlinkIsPartial } from '@/lib/matrixPreview';
-import { matrixGeometry } from '@/lib/matrix';
 import SurroundingRectNode from './layers/SurroundingRectNode';
 import GraphNode from './layers/GraphNode';
 import SelectionAnimateBar from './SelectionAnimateBar';
 import { anchorItemIdFor, canvasItemNodeId, unionRects, type AnchorRect } from './selectionAnchor';
 import { isAngleMark, isConnectorShape, resolveAngleMark, resolveConnectorEndpoints } from '@/lib/shapeAnchors';
-import { shapeLocalBounds, shapeOutlinePoints, usesPoints } from '@/lib/shapeGeometry';
+import { usesPoints } from '@/lib/shapeGeometry';
 import { registerLoopToolEnv } from '@/agent/loop/env';
 import { renderDraftFrame } from '@/agent/loop/manimFrame';
 import { measureLine } from '@/services/measureClient';
@@ -84,7 +83,9 @@ import type {
   SurroundingRectItem,
   TextLineItem,
 } from '@/types/scene';
-import { measuredInkBox, type SnapBox, type TextSnapGuide } from '@/lib/textSnap';
+import { useNudgeKeys } from './hooks/useNudgeKeys';
+import { itemBoundsAt } from '@/lib/itemBounds';
+import { type SnapBox, type TextSnapGuide } from '@/lib/textSnap';
 import { effectiveSnapPixelsPerUnit } from './hooks/useDragSnap';
 import {
   logicalCameraFrameAtTime,
@@ -211,6 +212,7 @@ function strokeAfterBlinkThenTa(
 
 export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  useNudgeKeys(containerRef);
   const [size, setSize] = useState({ width: 800, height: 450 });
   const [showGrid, setShowGrid] = useState(true);
   const [showAxes, setShowAxes] = useState(true);
@@ -685,53 +687,8 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
       const frame = frameOffsetForItem(item);
       const x = p.x + frame.x;
       const y = p.y + frame.y;
-      if (item.kind === 'textLine') {
-        const b = measuredInkBox(item.id, x, y, item.measure, item.scale);
-        if (b) boxes.push(b);
-      } else if (item.kind === 'matrix') {
-        const b = measuredInkBox(item.id, x, y, matrixGeometry(item), item.scale);
-        if (b) boxes.push(b);
-      } else if (item.kind === 'axes') {
-        const w = (item.xRange[1] - item.xRange[0]) * item.scaleX;
-        const h = (item.yRange[1] - item.yRange[0]) * item.scaleY;
-        boxes.push({ id: item.id, left: x - w / 2, right: x + w / 2, bottom: y - h / 2, top: y + h / 2 });
-      } else if (item.kind === 'image') {
-        const w = item.width * item.scale;
-        const h = item.height * item.scale;
-        const a = (item.rotationDeg * Math.PI) / 180;
-        const hw = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2;
-        const hh = (Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a))) / 2;
-        boxes.push({ id: item.id, left: x - hw, right: x + hw, bottom: y - hh, top: y + hh });
-      } else {
-        const angle = (item.rotationDeg * Math.PI) / 180;
-        const outline = usesPoints(item) ? item.points : shapeOutlinePoints(item);
-        const localPoints = outline
-          ? outline.map((point) => ({ x: point.x * item.scale, y: point.y * item.scale }))
-          : item.shapeType === 'line' || item.shapeType === 'arrow' || item.shapeType === 'doubleArrow'
-            ? [
-                { x: -item.endX * item.scale / 2, y: item.endY * item.scale / 2 },
-                { x: item.endX * item.scale / 2, y: -item.endY * item.scale / 2 },
-              ]
-            : (() => {
-                const b = shapeLocalBounds(item);
-                const hw = ((b.right - b.left) / 2) * item.scale;
-                const hh = ((b.top - b.bottom) / 2) * item.scale;
-                return [{ x: -hw, y: -hh }, { x: -hw, y: hh }, { x: hw, y: -hh }, { x: hw, y: hh }];
-              })();
-        const rotated = localPoints.map((point) => ({
-          x: x + point.x * Math.cos(angle) - point.y * Math.sin(angle),
-          y: y + point.x * Math.sin(angle) + point.y * Math.cos(angle),
-        }));
-        if (rotated.length) {
-          boxes.push({
-            id: item.id,
-            left: Math.min(...rotated.map((p) => p.x)),
-            right: Math.max(...rotated.map((p) => p.x)),
-            bottom: Math.min(...rotated.map((p) => p.y)),
-            top: Math.max(...rotated.map((p) => p.y)),
-          });
-        }
-      }
+      const box = itemBoundsAt(item, x, y);
+      if (box) boxes.push(box);
     }
     return boxes;
   }, [committedItems, currentTime, frameOffsetForItem]);

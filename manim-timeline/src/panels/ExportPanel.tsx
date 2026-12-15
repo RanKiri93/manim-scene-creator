@@ -22,6 +22,7 @@ import {
 import { prepareSceneMasterAudio } from '@/lib/audioRenderHelpers';
 import { safeSceneClassName } from '@/lib/pythonIdent';
 import { Field, TextInput } from '@/components/ui';
+import SubtitlesSection from './SubtitlesSection';
 import type { SceneItem, VideoFormat } from '@/types/scene';
 import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
 import { graphFollowExportBlock } from '@/lib/exportReadiness';
@@ -672,6 +673,8 @@ export default function ExportPanel() {
           </p>
         )}
       </div>
+
+      <SubtitlesSection />
 
       <details className="rounded-ctl border border-rule bg-ink/40 p-2">
         <summary className="cursor-pointer text-ctl text-chalk-dim select-none">

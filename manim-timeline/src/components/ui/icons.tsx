@@ -63,3 +63,59 @@ export const GridIcon = () => (
     <path d="M2 5.5h12M2 10.5h12M5.5 2v12M10.5 2v12" />
   </svg>
 );
+
+export const AlignLeftIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2.5 2v12" />
+    <path d="M5 4h8.5v2.5H5zM5 9.5h5V12H5z" />
+  </svg>
+);
+
+export const AlignCenterXIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M8 2v2M8 6.5v3M8 12v2" />
+    <path d="M3.5 4h9v2.5h-9zM5.5 9.5h5V12h-5z" />
+  </svg>
+);
+
+export const AlignRightIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M13.5 2v12" />
+    <path d="M2.5 4H11v2.5H2.5zM6 9.5h5V12H6z" />
+  </svg>
+);
+
+export const AlignTopIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2 2.5h12" />
+    <path d="M4 5h2.5v8.5H4zM9.5 5H12v5H9.5z" />
+  </svg>
+);
+
+export const AlignCenterYIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2 8h2M6.5 8h3M12 8h2" />
+    <path d="M4 3.5h2.5v9H4zM9.5 5.5H12v5H9.5z" />
+  </svg>
+);
+
+export const AlignBottomIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2 13.5h12" />
+    <path d="M4 2.5h2.5V11H4zM9.5 6H12v5H9.5z" />
+  </svg>
+);
+
+export const SpaceYIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2.5 2h11M2.5 14h11" />
+    <path d="M4.5 6.5h7v3h-7z" />
+  </svg>
+);
+
+export const SpaceXIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <path d="M2 2.5v11M14 2.5v11" />
+    <path d="M6.5 4.5h3v7h-3z" />
+  </svg>
+);
