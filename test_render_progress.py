@@ -2,6 +2,8 @@
 
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -94,3 +96,78 @@ def test_run_streaming_reports_marks_and_keeps_them_out_of_stderr():
 def test_run_streaming_times_out():
     with pytest.raises(subprocess.TimeoutExpired):
         rp.run_streaming([sys.executable, "-c", "import time; time.sleep(30)"], cwd=".", env=None, timeout=0.5)
+
+
+def test_stopping_a_render_kills_it_and_what_it_started(tmp_path):
+    beat = tmp_path / "beat.txt"
+    grandchild = f"import time\nwhile True:\n    open({str(beat)!r}, 'a').write('x'); time.sleep(0.05)"
+    child = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', {grandchild!r}])\n"
+        "time.sleep(60)\n"
+    )
+    jobs = rp.RenderJobs()
+    jobs.start("j1", 5.0)
+    errors = []
+
+    def run():
+        try:
+            rp.run_streaming(
+                [sys.executable, "-c", child], cwd=".", env=None, timeout=60, stop=jobs.stop_event("j1")
+            )
+        except rp.RenderStopped as e:
+            errors.append(e)
+
+    t = threading.Thread(target=run)
+    t.start()
+    deadline = time.time() + 20
+    while not beat.exists() and time.time() < deadline:
+        time.sleep(0.05)
+    assert beat.exists()
+    jobs.cancel("j1")
+    t.join(timeout=15)
+    assert not t.is_alive() and len(errors) == 1
+    if sys.platform == "win32":
+        size = beat.stat().st_size
+        time.sleep(0.5)
+        assert beat.stat().st_size == size
+
+
+def test_a_cancel_that_arrives_before_the_render_still_stops_it():
+    jobs = rp.RenderJobs()
+    jobs.cancel("early")
+    jobs.start("early", 5.0)
+    with pytest.raises(rp.RenderStopped):
+        rp.run_streaming(["no-such-program"], cwd=".", env=None, timeout=5, stop=jobs.stop_event("early"))
+    assert not jobs.stop_event("other").is_set()
+
+
+MANIM_LOG = r"""Manim Community v0.20.1
+
+[12/15/26 23:36:32] INFO     Writing                    tex_file_writing.py:110
+                             media\Tex\a132359112572470
+[12/15/26 23:36:33] ERROR    LaTeX compilation error:   tex_file_writing.py:313
+                             Undefined control                                 
+                             sequence.                                         
+                                                                               
+                    ERROR    Context of error:          tex_file_writing.py:347
+                             \begin{document}                                  
+                             -> \begin{center}                                 
+                             \leavevmode{\color[RGB]{1,                        
+                             37,91}{}$\nosuchmacro{x}$}                        
+                             \end{center}                                      
+                             \end{document}                                    
+"""
+
+
+def test_a_latex_error_names_the_reason_and_the_text():
+    detail = rp.failure_detail(MANIM_LOG, "ValueError: xelatex error. See log output above\n", "failed")
+    assert detail.splitlines() == [
+        "ValueError: xelatex error. See log output above",
+        r"LatexError: Undefined control sequence. In: \leavevmode{\color[RGB]{1,37,91}{}$\nosuchmacro{x}$}",
+    ]
+
+
+def test_other_failures_keep_their_text():
+    assert rp.failure_detail("INFO ok", "NameError: x", "failed") == "NameError: x"
+    assert rp.failure_detail("", "", "failed") == "failed"

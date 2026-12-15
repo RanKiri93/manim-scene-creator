@@ -20,10 +20,11 @@ import time
 MARK_PROGRESS = "@@MT_PROGRESS"
 MARK_PHASE = "@@MT_PHASE"
 MARK_BUILT = "@@MT_BUILT"
+MARK_FRAME = "@@MT_FRAME"  # only from manim_frame
 REPORT_INTERVAL_S = 0.2
 
 
-def _emit(line: str) -> None:
+def emit(line: str) -> None:
     try:
         sys.stderr.write(line + "\n")
         sys.stderr.flush()
@@ -44,18 +45,22 @@ def install() -> None:
         now = time.monotonic()
         if now - last[0] >= REPORT_INTERVAL_S:
             last[0] = now
-            _emit(f"{MARK_PROGRESS} {self.time:.3f}")
+            emit(f"{MARK_PROGRESS} {self.time:.3f}")
 
     CairoRenderer.add_frame = add_frame_with_progress  # type: ignore[method-assign]
 
     combine = SceneFileWriter.combine_to_movie
 
     def combine_with_progress(self) -> None:  # type: ignore[no-untyped-def]
-        _emit(f"{MARK_PHASE} combining")
+        emit(f"{MARK_PHASE} combining")
         combine(self)
 
     SceneFileWriter.combine_to_movie = combine_with_progress  # type: ignore[method-assign]
+    report_text_built()
 
+
+def report_text_built() -> None:
+    """Report each ``HebrewMathLine`` as it is built."""
     try:
         from hebrew_math_line import HebrewMathLine
     except ImportError:
@@ -66,7 +71,7 @@ def install() -> None:
     def init_with_progress(self, *args, **kwargs) -> None:  # type: ignore[no-untyped-def]
         init(self, *args, **kwargs)
         built[0] += 1
-        _emit(f"{MARK_BUILT} {built[0]}")
+        emit(f"{MARK_BUILT} {built[0]}")
 
     HebrewMathLine.__init__ = init_with_progress  # type: ignore[method-assign]
 

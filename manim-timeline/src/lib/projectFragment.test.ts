@@ -5,9 +5,9 @@ import {
   fragmentEarliestStart,
   applyTimeShiftToFragment,
 } from '@/lib/projectFragment';
-import type { AudioTrackItem, CameraMoveItem, SceneItem } from '@/types/scene';
+import type { AudioTrackItem, CameraMoveItem, SceneItem, TextLineItem } from '@/types/scene';
 import { FRAME_W } from '@/lib/constants';
-import { createCameraMove, createImageItem, createMatrixItem, defaultSceneDefaults } from '@/store/factories';
+import { createCameraMove, createImageItem, createMatrixItem, createTextLine, defaultSceneDefaults } from '@/store/factories';
 
 function axes(id: string): SceneItem {
   return {
@@ -202,5 +202,19 @@ describe('remapping images, matrices and camera follow', () => {
     expect(step(mat)).toBe(m.get('img'));
     expect(cam.follow?.targetId).toBe(m.get('img'));
     expect(m.get('img')).not.toBe('img');
+  });
+});
+
+describe('remapping text transforms', () => {
+  it('points every source line at its copy', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ ...createTextLine(defaultSceneDefaults()), id })) as [TextLineItem, TextLineItem, TextLineItem];
+    c.animStyle = 'transform';
+    c.transformConfig = {
+      sourceLineId: 'a', sourceLineIds: ['a', 'b'], mode: 'whole', segmentPairs: {},
+      unmappedSourceBehavior: 'fade_out', unmappedTargetBehavior: 'fade_in',
+    };
+    remapFragmentItemsInPlace([a, b, c], [], new Set());
+    expect(c.transformConfig).toMatchObject({ sourceLineId: a.id, sourceLineIds: [a.id, b.id] });
+    expect(a.id).not.toBe('a');
   });
 });

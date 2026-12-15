@@ -25,6 +25,7 @@ import {
 import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
 import { collectBlobUrls } from '@/lib/projectAssetUrls';
 import { projectContentKey } from '@/lib/projectContentKey';
+import { keepCopiedObjectsForNextProject } from '@/store/objectClipboard';
 
 export interface SceneRenderMeta {
   fingerprint: string;
@@ -212,6 +213,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
 
     const replacedUrls = collectBlobUrls([snapshotEditorToDiskPayload(), ...Object.values(get().idleScenes)]);
     for (const url of collectBlobUrls(multi.scenes)) replacedUrls.delete(url);
+    for (const url of keepCopiedObjectsForNextProject()) replacedUrls.delete(url);
 
     useSceneStore
       .getState()
@@ -269,20 +271,9 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
 
     useSceneStore.getState().loadSceneDocument(nextPayload, PROJECT_VERSION);
 
-    const fp = fingerprintSceneDiskPayload(nextPayload);
     set({
       idleScenes: idle,
       activeSceneId: id,
-      sceneRenderMeta: {
-        ...st.sceneRenderMeta,
-        [id]: {
-          fingerprint: fp,
-          quality: st.sceneRenderMeta[id]?.quality ?? '',
-          error: null,
-          blobUrl: st.sceneRenderMeta[id]?.blobUrl,
-          renderedAt: st.sceneRenderMeta[id]?.renderedAt,
-        },
-      },
       sceneTabNames: {
         ...st.sceneTabNames,
         ...(cur ? { [cur]: st.sceneTabNames[cur] ?? 'Scene' } : {}),
@@ -426,23 +417,13 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
       delete idle[cand];
 
       useSceneStore.getState().loadSceneDocument(payload, PROJECT_VERSION);
-      const fp = fingerprintSceneDiskPayload(payload);
 
       set({
         sceneIds: filtered,
         idleScenes: idle,
         activeSceneId: cand,
         sceneTabNames: nextTabs,
-        sceneRenderMeta: {
-          ...nextMeta,
-          [cand]: {
-            fingerprint: fp,
-            quality: nextMeta[cand]?.quality ?? '',
-            error: null,
-            blobUrl: nextMeta[cand]?.blobUrl,
-            renderedAt: nextMeta[cand]?.renderedAt,
-          },
-        },
+        sceneRenderMeta: nextMeta,
       });
     } else {
       set({

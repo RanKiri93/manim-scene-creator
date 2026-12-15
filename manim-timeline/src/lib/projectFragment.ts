@@ -110,8 +110,12 @@ export function remapSceneItem(it: SceneItem, m: Map<string, string>): void {
     case 'textLine': {
       it.posSteps = remapPosSteps(it.posSteps, m);
       if (it.transformConfig?.sourceLineId) {
-        const sid = m.get(it.transformConfig.sourceLineId);
-        if (sid) it.transformConfig = { ...it.transformConfig, sourceLineId: sid };
+        const { sourceLineId, sourceLineIds } = it.transformConfig;
+        it.transformConfig = {
+          ...it.transformConfig,
+          sourceLineId: m.get(sourceLineId) ?? sourceLineId,
+          ...(sourceLineIds ? { sourceLineIds: sourceLineIds.map((id) => m.get(id) ?? id) } : {}),
+        };
       }
       if (it.audioTrackId) {
         const aid = m.get(it.audioTrackId);

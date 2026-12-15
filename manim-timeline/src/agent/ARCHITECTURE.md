@@ -639,7 +639,7 @@ runTurn ─► runLoopTurn ─► DraftSession (request-time snapshot)
   from the Konva stage before the browser paints (`canvas/agentSnapshot.ts`: proposals at full
   opacity, deletions hidden, grid layer hidden, black background, ~960 px wide) and clears the
   override, so the playhead, playback and the visible canvas never move. `render_manim_frame(time)` (only when the measure server is enabled): export the draft
-  (`loop/manimFrame.ts`) and call `POST /api/render_frame` (low-quality render + ffmpeg frame grab).
+  (`loop/manimFrame.ts`, `services/realFrame.ts`) and call `POST /api/render_frame` (Manim draws only that frame).
   Anthropic gets the PNG as an image block inside the tool result; OpenAI as a user message after the
   tool messages.
 - **ChatGPT subscription (`chatgpt`).** `providers/chatgptLoop.ts`: Responses-format conversation

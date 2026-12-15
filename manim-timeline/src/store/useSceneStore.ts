@@ -472,6 +472,8 @@ export interface SceneStore extends SceneDataSlice, PlaybackSlice, SelectionSlic
   setItemAudioBinding: (itemId: ItemId, audioTrackId: string | null) => void;
   removeItem: (id: ItemId) => void;
   duplicateItem: (id: ItemId) => void;
+  /** Add ready-made items (pasted copies) as one undo step and select them. */
+  addPastedItems: (items: readonly SceneItem[]) => void;
   // Timeline mutations
   moveItem: (id: ItemId, newStartTime: number) => void;
   moveAudioItem: (id: string, newStartTime: number) => void;
@@ -1274,6 +1276,19 @@ export const useSceneStore = create<SceneStore>()(
         stripExclusiveAudioClone(clone);
         set((s) => { s.items.set(clone.id, clone); });
       },
+
+      addPastedItems: (items) => set((s) => {
+        for (const it of items) s.items.set(it.id, it);
+        for (const it of items) {
+          if (it.kind === 'graphFunctionSeries') syncFunctionSeriesDerived(s.items.get(it.id) as GraphFunctionSeriesItem, s.items);
+          if (it.kind === 'graphPointSequence') syncPointSequenceDerived(s.items.get(it.id) as GraphPointSequenceItem, s.items);
+        }
+        clampEffectClipStarts(s.items);
+        s.selectedIds = new Set(items.map((it) => it.id));
+        s.inspectedId = items[0]?.id ?? null;
+        s.polylinePointCaptureId = null;
+        s.targetAnimationPathCapture = null;
+      }),
 
       // ── Timeline mutations ──
       moveItem: (id, newStartTime) => set((s) => {

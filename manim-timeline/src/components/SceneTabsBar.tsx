@@ -1,8 +1,5 @@
-import {
-  snapshotEditorToDiskPayload,
-  useProjectScenesStore,
-} from '@/store/useProjectScenesStore';
-import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
+import { useProjectScenesStore } from '@/store/useProjectScenesStore';
+import { useSceneFingerprints } from '@/hooks/useSceneFingerprints';
 import { cx } from '@/lib/cx';
 import { CloseIcon, DuplicateIcon, IconButton, PencilIcon, PlusIcon, focusRing } from '@/components/ui';
 
@@ -12,30 +9,14 @@ export default function SceneTabsBar() {
   const activeSceneId = useProjectScenesStore((s) => s.activeSceneId);
   const tabs = useProjectScenesStore((s) => s.sceneTabNames);
   const meta = useProjectScenesStore((s) => s.sceneRenderMeta);
-  const idle = useProjectScenesStore((s) => s.idleScenes);
+  const fingerprints = useSceneFingerprints(Object.values(meta).some((m) => m.renderedAt));
 
   return (
     <div className="flex h-full min-w-0 items-stretch">
       <nav aria-label="Scenes" className="flex min-w-0 items-stretch overflow-x-auto">
         {sceneIds.map((id) => {
-          const idlePayload = idle[id];
-          let liveFingerprint: string;
-          if (id === activeSceneId) {
-            liveFingerprint = fingerprintSceneDiskPayload(
-              snapshotEditorToDiskPayload(),
-            );
-          } else if (idlePayload) {
-            liveFingerprint = fingerprintSceneDiskPayload(idlePayload);
-          } else {
-            liveFingerprint = '';
-          }
           const m = meta[id];
-          const lastCached = m?.fingerprint ?? null;
-          const hasRenderArtifact = Boolean(m?.renderedAt);
-          const synced =
-            Boolean(hasRenderArtifact) &&
-            lastCached != null &&
-            lastCached === liveFingerprint;
+          const synced = Boolean(m?.renderedAt) && m?.fingerprint === fingerprints[id];
           const active = activeSceneId === id;
           const name = tabs[id] ?? 'Scene';
 

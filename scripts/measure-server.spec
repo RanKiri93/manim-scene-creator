@@ -49,6 +49,8 @@ hiddenimports = [
     "hebrew_matrix",
     "hebrew_math_parser",
     "hebrew_tex_template",
+    "manim_progress",
+    "manim_frame",
 ]
 hiddenimports += collect_submodules("manimpango")
 hiddenimports += optional_submodules("whisper")

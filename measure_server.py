@@ -112,6 +112,7 @@ from dataclasses import replace as dc_replace
 
 from hebrew_math_parser import Segment, parse_segments, segment_part
 import audio_mixdown
+import video_concat
 
 # Manim compiles TeX in one shared media/Tex folder; two compiles at once can delete each
 # other's .aux files, so measuring (which builds HebrewMathLine / HebrewMatrix) runs one at a time.
@@ -1261,6 +1262,7 @@ try:
     from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
     from starlette.background import BackgroundTask
+    from starlette.concurrency import run_in_threadpool
 
     app = FastAPI(title="HebrewMathLine measure", version="0.1.0")
     app.add_middleware(
@@ -2442,7 +2444,7 @@ try:
 
     @app.post("/api/concat_mp4")
     async def concat_mp4(files: list[UploadFile] = File()) -> FileResponse:
-        """Concatenate uploaded MP4s in order using ffmpeg (concat demuxer; re-encode if stream copy fails)."""
+        """Join uploaded MP4s in order (``video_concat``: scenes with different or no sound keep theirs)."""
         if len(files) < 2:
             raise HTTPException(
                 status_code=400,
@@ -2456,7 +2458,6 @@ try:
             )
 
         work_dir = tempfile.mkdtemp(prefix="manim_concat_")
-        list_path = os.path.join(work_dir, "concat_list.txt")
 
         def _cleanup_concat_workdir(path: str) -> None:
             shutil.rmtree(path, ignore_errors=True)
@@ -2475,77 +2476,12 @@ try:
                     out_f.write(body)
                 abs_paths.append(os.path.abspath(seg))
 
-            with open(list_path, "w", encoding="utf-8") as lf:
-                for p in abs_paths:
-                    esc = p.replace("'", "'\\''")
-                    lf.write(f"file '{esc}'\n")
-
-            out_mp4 = os.path.join(work_dir, "merged.mp4")
-
-            def _run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess[str]:
-                return subprocess.run(
-                    args,
-                    cwd=work_dir,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=3600,
+            try:
+                out_mp4 = await run_in_threadpool(
+                    video_concat.concat_mp4_files, ffmpeg_bin, abs_paths, work_dir
                 )
-
-            copy_cmd = [
-                ffmpeg_bin,
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                list_path,
-                "-c",
-                "copy",
-                out_mp4,
-            ]
-            proc = _run_ffmpeg(copy_cmd)
-            if proc.returncode != 0 or not os.path.isfile(out_mp4):
-                enc_cmd = [
-                    ffmpeg_bin,
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-y",
-                    "-f",
-                    "concat",
-                    "-safe",
-                    "0",
-                    "-i",
-                    list_path,
-                    "-c:v",
-                    "libx264",
-                    "-crf",
-                    "23",
-                    "-preset",
-                    "veryfast",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-movflags",
-                    "+faststart",
-                    out_mp4,
-                ]
-                proc2 = _run_ffmpeg(enc_cmd)
-                if proc2.returncode != 0 or not os.path.isfile(out_mp4):
-                    err = (proc2.stderr or proc2.stdout or "").strip()
-                    if not err:
-                        err = (proc.stderr or proc.stdout or "").strip()
-                    raise HTTPException(
-                        status_code=500,
-                        detail=err or "ffmpeg concat failed (stream copy and re-encode).",
-                    )
+            except video_concat.ConcatError as e:
+                raise HTTPException(status_code=500, detail=str(e)[-4000:]) from None
 
             return FileResponse(
                 out_mp4,
@@ -2842,6 +2778,14 @@ try:
             raise HTTPException(status_code=400, detail="invalid job_id")
         return _render_jobs.get(job_id)
 
+    @app.post("/api/render/cancel")
+    def cancel_render(job_id: str) -> dict:
+        """Stop the render started with this ``job_id`` (also one whose request is still on its way)."""
+        if not render_progress.JOB_ID_RE.match(job_id):
+            raise HTTPException(status_code=400, detail="invalid job_id")
+        _render_jobs.cancel(job_id)
+        return {"ok": True}
+
     def _mux_master_audio_over_mp4(video_path: str, audio_abs: str, out_path: str) -> None:
         ffmpeg = _which_ffmpeg()
         if not ffmpeg:
@@ -2916,6 +2860,15 @@ try:
             if os.path.isfile(path):
                 shutil.copy2(path, os.path.join(dst, name))
 
+    def _manim_env() -> dict[str, str]:
+        env = os.environ.copy()
+        env["PYTHONPATH"] = _ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        # Windows defaults to cp1252; Manim + Rich log Unicode and crash when piping logs.
+        if sys.platform == "win32":
+            env.setdefault("PYTHONUTF8", "1")
+            env.setdefault("PYTHONIOENCODING", "utf-8")
+        return env
+
     def _run_manim_render(
         python_code: str,
         scene: str,
@@ -2934,13 +2887,7 @@ try:
         with open(script_path, "w", encoding="utf-8") as f:
             f.write(python_code)
 
-        env = os.environ.copy()
-        env["PYTHONPATH"] = _ROOT + os.pathsep + env.get("PYTHONPATH", "")
-        # Windows defaults to cp1252; Manim + Rich log Unicode and crash when piping logs.
-        if sys.platform == "win32":
-            env.setdefault("PYTHONUTF8", "1")
-            env.setdefault("PYTHONIOENCODING", "utf-8")
-
+        env = _manim_env()
         cmd = [
             sys.executable,
             "-m",
@@ -2958,10 +2905,11 @@ try:
             env=env,
             timeout=timeout,
             on_mark=_render_jobs.on_mark(job_id) if job_id else None,
+            stop=_render_jobs.stop_event(job_id) if job_id else None,
         )
         if returncode != 0:
-            err = stderr.strip() or stdout.strip() or "manim failed"
-            raise HTTPException(status_code=500, detail=err)
+            detail = render_progress.failure_detail(stdout, stderr, "manim failed")
+            raise HTTPException(status_code=500, detail=detail)
 
         media_videos = os.path.join(work_dir, "media", "videos")
         candidates: list[str] = []
@@ -2989,89 +2937,97 @@ try:
         python_code: str = Field(..., description="Full Manim scene Python source")
         scene_name: str = Field(..., description="Scene class name for manim CLI")
         time: float = Field(..., ge=0, le=36000, description="Scene time in seconds")
+        quality: Literal["l", "m", "h"] = Field("l", description="Picture size: 480, 720 or 1080 lines")
+        job_id: str | None = Field(None, description="Client-chosen id to poll /api/render/progress with")
 
     class RenderFrameResponse(BaseModel):
         png_base64: str
         time: float
         duration: float | None = None
 
+    # One frame at a time: the runs share a folder of compiled TeX (see _TEX_LOCK).
+    _frame_lock = threading.Lock()
+    _FRAME_TEX_DIR = os.path.join(_DATA_ROOT, "media", "frame_tex")
+
+    def _share_measured_tex() -> None:
+        """Copy TeX that measuring already compiled, so a first frame need not compile it again."""
+        src = str(config.get_dir("tex_dir"))
+        os.makedirs(_FRAME_TEX_DIR, exist_ok=True)
+        if not os.path.isdir(src):
+            return
+        have = set(os.listdir(_FRAME_TEX_DIR))
+        with _TEX_LOCK:
+            for name in os.listdir(src):
+                if name.endswith(".svg") and name not in have:
+                    shutil.copy2(os.path.join(src, name), os.path.join(_FRAME_TEX_DIR, name))
+
     @app.post("/api/render_frame", response_model=RenderFrameResponse)
     def render_scene_frame(req: RenderFrameRequest) -> RenderFrameResponse:
-        """One frame of the scene at *time*: a low-quality render, then ffmpeg grabs the frame.
+        """One frame of the scene at *time*, without rendering the video (``manim_frame``).
 
-        Used by the Copilot to look at what the export will show. Times past the end give the
-        last frame.
+        Used by the canvas's *Real frame* button and by the Copilot to look at what the export
+        will show. Times past the end give the final state.
         """
         scene = req.scene_name.strip()
         if not scene or not scene.isidentifier():
             raise HTTPException(status_code=400, detail="scene_name must be a Python identifier")
-        ffmpeg = _which_ffmpeg()
-        if not ffmpeg:
-            raise HTTPException(status_code=500, detail="ffmpeg not found on PATH")
+        job_id = (req.job_id or "").strip() or None
+        if job_id:
+            if not render_progress.JOB_ID_RE.match(job_id):
+                raise HTTPException(status_code=400, detail="invalid job_id")
+            _render_jobs.start(
+                job_id, req.time, text_total=render_progress.count_text_objects(req.python_code)
+            )
+
         work_dir = tempfile.mkdtemp(prefix="manim_frame_")
         try:
-            mp4_path = _run_manim_render(req.python_code, scene, "l", work_dir, timeout=900)
-            duration: float | None = None
-            fps = 15.0  # -ql
-            ffprobe = _which_ffprobe()
-            if ffprobe:
-                probe = subprocess.run(
-                    [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4_path],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                try:
-                    duration = float((probe.stdout or "").strip())
-                except ValueError:
-                    duration = None
-                rate = subprocess.run(
-                    [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", mp4_path],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                try:
-                    num, _, den = (rate.stdout or "").strip().partition("/")
-                    fps = float(num) / float(den or 1) or fps
-                except ValueError:
-                    pass
-            t = float(req.time)
-            if duration is not None:
-                # The last frame starts one frame before the end: seeking past it yields no frame
-                # (exit code 0, no file), so stay a frame and a half before the end.
-                t = max(0.0, min(t, duration - 1.5 / fps))
+            script_path = os.path.join(work_dir, "timeline_export_scene.py")
+            with open(script_path, "w", encoding="utf-8") as f:
+                f.write(req.python_code)
             png_path = os.path.join(work_dir, "frame.png")
+            saved: list[str] = []
+            on_job_mark = _render_jobs.on_mark(job_id) if job_id else None
 
-            def grab(seek: list[str]) -> subprocess.CompletedProcess[str]:
-                return subprocess.run(
-                    [ffmpeg, "-v", "error", "-y", *seek, "-i", mp4_path, "-frames:v", "1", "-update", "1", png_path],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=120,
-                )
+            def on_mark(kind: str, value: str) -> None:
+                if kind == "frame":
+                    saved.append(value)
+                elif on_job_mark:
+                    on_job_mark(kind, value)
 
-            proc = grab(["-ss", f"{t:.3f}"])
-            if proc.returncode == 0 and not os.path.isfile(png_path):
-                # Still past the last decodable frame: take the last frame of the video.
-                proc = subprocess.run(
-                    [ffmpeg, "-v", "error", "-y", "-sseof", "-1", "-i", mp4_path, "-update", "1", png_path],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=120,
+            cmd = [
+                sys.executable,
+                "-m",
+                "manim_frame",
+                f"{req.time:.6f}",
+                png_path,
+                "render",
+                script_path,
+                scene,
+                f"-q{req.quality}",
+                "--fps=30",
+                "--progress_bar=none",
+            ]
+            env = _manim_env()
+            env["MT_FRAME_TEX_DIR"] = _FRAME_TEX_DIR
+            with _frame_lock:
+                _share_measured_tex()
+                returncode, stdout, stderr = render_progress.run_streaming(
+                    cmd, cwd=work_dir, env=env, timeout=900, on_mark=on_mark
                 )
-            if proc.returncode != 0 or not os.path.isfile(png_path):
-                raise HTTPException(status_code=500, detail=(proc.stderr or "ffmpeg could not extract the frame")[-2000:])
+            if returncode != 0 or not saved or not os.path.isfile(png_path):
+                detail = render_progress.failure_detail(stdout, stderr, "Manim did not draw the frame")
+                raise HTTPException(status_code=500, detail=detail)
+            at, _, ended = saved[-1].partition("/")
             with open(png_path, "rb") as f:
                 data = base64.b64encode(f.read()).decode("ascii")
-            return RenderFrameResponse(png_base64=data, time=t, duration=duration)
+            return RenderFrameResponse(
+                png_base64=data, time=float(at), duration=float(at) if ended == "ended" else None
+            )
         except subprocess.TimeoutExpired:
             raise HTTPException(status_code=504, detail="Render timed out") from None
         finally:
+            if job_id:
+                _render_jobs.update(job_id, phase="done")
             _cleanup_render_workdir(work_dir)
 
     @app.post("/api/render")
@@ -3123,6 +3079,10 @@ try:
                 _render_jobs.update(job_id, phase="error")
             _cleanup_render_workdir(work_dir)
             raise
+        except render_progress.RenderStopped:
+            _render_jobs.update(job_id, phase="stopped")
+            _cleanup_render_workdir(work_dir)
+            raise HTTPException(status_code=409, detail="Render stopped") from None
         except subprocess.TimeoutExpired:
             if job_id:
                 _render_jobs.update(job_id, phase="error")

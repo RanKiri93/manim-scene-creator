@@ -1022,6 +1022,17 @@ export interface RenderSceneOptions {
   onProgress?: (progress: RenderProgress) => void;
   /** Poll interval in ms (default 700). */
   pollMs?: number;
+  /** Aborting stops Manim on the server and rejects (see `isRenderStopped`). */
+  signal?: AbortSignal;
+}
+
+/** Rejects with an `AbortError` once the user stopped the render. */
+export function throwIfStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new DOMException('Render stopped', 'AbortError');
+}
+
+export function isRenderStopped(err: unknown): boolean {
+  return (err as DOMException | null)?.name === 'AbortError';
 }
 
 function newRenderJobId(): string {
@@ -1053,6 +1064,33 @@ async function fetchRenderProgress(base: string, jobId: string): Promise<RenderP
   };
 }
 
+/** Report progress of `jobId` until the returned function is called. */
+function pollRenderProgress(
+  base: string,
+  jobId: string | null,
+  { onProgress, pollMs = 700 }: Pick<RenderSceneOptions, 'onProgress' | 'pollMs'>,
+): () => Promise<void> {
+  let polling = jobId !== null;
+  const poll = async () => {
+    while (polling && jobId) {
+      await new Promise((r) => setTimeout(r, pollMs));
+      if (!polling) break;
+      try {
+        const p = await fetchRenderProgress(base, jobId);
+        if (p === null) break;
+        if (polling && p.phase !== 'unknown') onProgress?.(p);
+      } catch {
+        /* the render request reports real failures */
+      }
+    }
+  };
+  const poller = poll();
+  return () => {
+    polling = false;
+    return poller;
+  };
+}
+
 /**
  * Renders Manim scene source on the measure server and returns the MP4 as a Blob.
  * With `onProgress`, polls `/api/render/progress` while the render runs (an older server without
@@ -1067,22 +1105,15 @@ export async function renderSceneMp4(
   opts: RenderSceneOptions = {},
 ): Promise<Blob> {
   const base = baseUrl.replace(/\/$/, '');
-  const jobId = opts.onProgress ? newRenderJobId() : null;
-  let polling = jobId !== null;
-  const poll = async () => {
-    while (polling && jobId) {
-      await new Promise((r) => setTimeout(r, opts.pollMs ?? 700));
-      if (!polling) break;
-      try {
-        const p = await fetchRenderProgress(base, jobId);
-        if (p === null) break;
-        if (polling && p.phase !== 'unknown') opts.onProgress?.(p);
-      } catch {
-        /* the render request reports real failures */
-      }
-    }
+  const { signal } = opts;
+  throwIfStopped(signal);
+  const jobId = opts.onProgress || signal ? newRenderJobId() : null;
+  const stopPolling = pollRenderProgress(base, opts.onProgress ? jobId : null, opts);
+  // Dropping the request alone would leave Manim running on the server.
+  const cancelOnServer = () => {
+    void fetch(`${base}/api/render/cancel?job_id=${jobId}`, { method: 'POST' }).catch(() => {});
   };
-  const poller = poll();
+  signal?.addEventListener('abort', cancelOnServer, { once: true });
   let resp: Response;
   try {
     resp = await measureFetch(`${base}/api/render`, {
@@ -1098,11 +1129,16 @@ export async function renderSceneMp4(
           ? { expected_duration: Math.min(36000, opts.expectedDurationSec) }
           : {}),
       }),
+      signal,
     });
+  } catch (e) {
+    throwIfStopped(signal);
+    throw e;
   } finally {
-    polling = false;
+    signal?.removeEventListener('abort', cancelOnServer);
+    if (signal?.aborted) void stopPolling();
+    else await stopPolling();
   }
-  await poller;
   if (!resp.ok) {
     const text = await resp.text();
     let msg = text.trim() || `HTTP ${resp.status}`;
@@ -1117,11 +1153,13 @@ export async function renderSceneMp4(
     } catch {
       /* use raw text */
     }
-    throw new Error(msg.slice(0, 2000) || 'render failed');
+    // The reason is at the end of Manim's traceback.
+    throw new Error(msg.slice(-6000) || 'render failed');
   }
   try {
     return await resp.blob();
   } catch (e) {
+    throwIfStopped(signal);
     const message =
       e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     throw new Error(
@@ -1130,24 +1168,47 @@ export async function renderSceneMp4(
   }
 }
 
+export interface RenderFrameOptions {
+  signal?: AbortSignal;
+  /** Picture height: l 480 (default), m 720, h 1080 lines. */
+  quality?: 'l' | 'm' | 'h';
+  onProgress?: (progress: RenderProgress) => void;
+}
+
 /**
- * One frame of a scene at `time` (low-quality Manim render on the measure server, frame grabbed
- * with ffmpeg). Used by the Copilot's `render_manim_frame` tool. Returns PNG base64.
+ * One frame of a scene at `time`, drawn by Manim on the measure server without rendering the
+ * video. Used by the canvas's Real frame and the Copilot's `render_manim_frame` tool. Returns
+ * PNG base64.
  */
 export async function renderSceneFrame(
   baseUrl: string,
   code: string,
   sceneName: string,
   time: number,
-  signal?: AbortSignal,
+  opts: RenderFrameOptions = {},
 ): Promise<{ pngBase64: string; time: number; duration: number | null }> {
-  const resp = await measureFetch(`${baseUrl.replace(/\/$/, '')}/api/render_frame`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ python_code: code, scene_name: sceneName, time }),
-    signal,
-  });
-  const text = await resp.text();
+  const base = baseUrl.replace(/\/$/, '');
+  const jobId = opts.onProgress ? newRenderJobId() : null;
+  const stopPolling = pollRenderProgress(base, jobId, { onProgress: opts.onProgress, pollMs: 400 });
+  let resp: Response;
+  let text: string;
+  try {
+    resp = await measureFetch(`${base}/api/render_frame`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        python_code: code,
+        scene_name: sceneName,
+        time,
+        ...(opts.quality ? { quality: opts.quality } : {}),
+        ...(jobId ? { job_id: jobId } : {}),
+      }),
+      signal: opts.signal,
+    });
+    text = await resp.text();
+  } finally {
+    void stopPolling();
+  }
   if (!resp.ok) {
     let msg = text.trim() || `HTTP ${resp.status}`;
     try {
@@ -1166,7 +1227,7 @@ export async function renderSceneFrame(
  * Concatenate multiple MP4 files on the measure server (ffmpeg; requires ffmpeg on server PATH).
  * Files are joined in the order given.
  */
-export async function concatMp4Files(baseUrl: string, files: File[]): Promise<Blob> {
+export async function concatMp4Files(baseUrl: string, files: File[], signal?: AbortSignal): Promise<Blob> {
   if (files.length < 2) {
     throw new Error('Select at least two video files to merge.');
   }
@@ -1177,6 +1238,10 @@ export async function concatMp4Files(baseUrl: string, files: File[]): Promise<Bl
   const resp = await measureFetch(`${baseUrl.replace(/\/$/, '')}/api/concat_mp4`, {
     method: 'POST',
     body: formData,
+    signal,
+  }).catch((e: unknown) => {
+    throwIfStopped(signal);
+    throw e;
   });
   if (!resp.ok) {
     const text = await resp.text();
@@ -1197,6 +1262,7 @@ export async function concatMp4Files(baseUrl: string, files: File[]): Promise<Bl
   try {
     return await resp.blob();
   } catch (e) {
+    throwIfStopped(signal);
     const message =
       e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     throw new Error(

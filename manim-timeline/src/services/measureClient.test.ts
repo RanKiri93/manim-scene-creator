@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAxes, defaultSceneDefaults } from '@/store/factories';
-import { previewAxes, renderSceneMp4, type RenderProgress } from '@/services/measureClient';
+import { isRenderStopped, previewAxes, renderSceneMp4, type RenderProgress } from '@/services/measureClient';
 
 describe('previewAxes anchor contract', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -94,5 +94,27 @@ describe('renderSceneMp4 progress', () => {
     finish(new Response(new Blob(['mp4']), { status: 200 }));
     await pending;
     expect(seen).toEqual([]);
+  });
+
+  it('stopping also cancels the render on the server', async () => {
+    const calls: string[] = [];
+    let jobId = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        calls.push(url);
+        if (!url.endsWith('/api/render')) return Promise.resolve(new Response('{}', { status: 200 }));
+        jobId = (JSON.parse(String(init!.body)) as { job_id: string }).job_id;
+        return new Promise<Response>((_, reject) => {
+          init!.signal!.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
+        });
+      }),
+    );
+    const ctrl = new AbortController();
+    const pending = renderSceneMp4('http://m', 'code', 'l', 'S', null, { signal: ctrl.signal });
+    ctrl.abort();
+    const err = await pending.catch((e: unknown) => e);
+    expect(isRenderStopped(err)).toBe(true);
+    expect(calls).toContain(`http://m/api/render/cancel?job_id=${jobId}`);
   });
 });

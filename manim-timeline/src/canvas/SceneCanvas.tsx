@@ -23,6 +23,8 @@ import { matrixBlinkIsPartial } from '@/lib/matrixPreview';
 import SurroundingRectNode from './layers/SurroundingRectNode';
 import GraphNode from './layers/GraphNode';
 import SelectionAnimateBar from './SelectionAnimateBar';
+import RealFrameOverlay from './RealFrameOverlay';
+import { useRealFrame } from './hooks/useRealFrame';
 import { anchorItemIdFor, canvasItemNodeId, unionRects, type AnchorRect } from './selectionAnchor';
 import { isAngleMark, isConnectorShape, resolveAngleMark, resolveConnectorEndpoints } from '@/lib/shapeAnchors';
 import { usesPoints } from '@/lib/shapeGeometry';
@@ -740,8 +742,10 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
   const [selectionAnchor, setSelectionAnchor] = useState<
     { rect: AnchorRect; containerWidth: number; containerHeight: number } | null
   >(null);
+  const { state: realFrame, draw: drawRealFrame, close: closeRealFrame } = useRealFrame();
+  const measureEnabled = useSceneStore((s) => s.measureConfig.enabled);
   const showAnimateBar =
-    !isPlaying && !stageGesture && !regionCapture && !fitPreview && !shapeDraw &&
+    !isPlaying && realFrame.status !== 'ready' && !stageGesture && !regionCapture && !fitPreview && !shapeDraw &&
     !targetAnimationPathCapture && !polylinePointCaptureId;
 
   const measureSelectionAnchor = useCallback(() => {
@@ -881,6 +885,23 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
             <span className="text-warn">Free view: drag or scroll to pan</span>
           )}
         </div>
+        <Button
+          size="sm"
+          disabled={isPlaying || committedItems.size === 0 || !measureEnabled || realFrame.status === 'drawing'}
+          onClick={() => {
+            // Same view as the video, so the picture and the preview can be compared.
+            setViewMode('follow');
+            setBoardView(false);
+            void drawRealFrame();
+          }}
+          title={
+            measureEnabled
+              ? 'Draw the frame at the playhead with Manim, exactly as in the video'
+              : 'Needs the measure server (turned off)'
+          }
+        >
+          Real frame
+        </Button>
         {fitPreview ? (
           <div className="flex items-center gap-2 rounded-ctl bg-warn/10 py-0.5 pr-0.5 pl-2 text-warn ring-1 ring-warn/45 ring-inset">
             <span>Object fit preview</span>
@@ -1576,6 +1597,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
             containerHeight={selectionAnchor.containerHeight}
           />
         )}
+        <RealFrameOverlay state={realFrame} stageSize={size} onDraw={() => void drawRealFrame()} onClose={closeRealFrame} />
       </div>
     </div>
   );

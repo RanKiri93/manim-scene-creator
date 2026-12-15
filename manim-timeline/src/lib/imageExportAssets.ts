@@ -109,6 +109,21 @@ async function fetchImageDataUrl(item: ImageItem): Promise<string> {
 }
 
 /**
+ * Like `prepareImageItemsForManimExport`, for code the measure server runs itself: pictures of an
+ * opened `.mtproj` are embedded too. Their `assets/textures/...` path is right for a downloaded
+ * `.py` beside the unpacked project, but the server has no such files.
+ */
+export async function embedImagesForServerRender(items: readonly SceneItem[]): Promise<SceneItem[]> {
+  return prepareImageItemsForManimExport(
+    items.map((it) =>
+      it.kind === 'image' && it.assetRelPath && LIVE_URL_RE.test(it.srcUrl.trim())
+        ? { ...it, assetRelPath: undefined }
+        : it,
+    ),
+  );
+}
+
+/**
  * Return an export-ready item list: `image` items with live `blob:`/`http(s):`
  * URLs are replaced by clones carrying `data:image/...;base64` URLs (cached
  * per source URL). Input objects are never mutated; when nothing needs

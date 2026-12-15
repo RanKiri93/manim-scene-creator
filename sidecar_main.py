@@ -12,6 +12,16 @@ import runpy
 import sys
 
 
+# The server starts Manim as ``sys.executable -m <module>``; frozen, that is this program again.
+_MANIM_MODULES = ("manim", "manim_progress", "manim_frame")
+
+
+def _requested_module() -> str | None:
+    if len(sys.argv) >= 3 and sys.argv[1] == "-m" and sys.argv[2] in _MANIM_MODULES:
+        return sys.argv[2]
+    return None
+
+
 def _configure_sys_path() -> None:
     if getattr(sys, "frozen", False):
         # PyInstaller onefile: extracted tree is _MEIPASS; onedir: exe folder
@@ -29,7 +39,7 @@ def _configure_sys_path() -> None:
         local_app_data = os.environ.get("LOCALAPPDATA") or exe_dir
         data_dir = os.path.join(local_app_data, "Manim Timeline", "measure-server")
         os.environ.setdefault("MANIM_TIMELINE_DATA_DIR", data_dir)
-        if not (len(sys.argv) >= 3 and sys.argv[1] == "-m" and sys.argv[2] == "manim"):
+        if _requested_module() is None:
             os.chdir(exe_dir)
     else:
         root = os.path.dirname(os.path.abspath(__file__))
@@ -41,7 +51,8 @@ _configure_sys_path()
 
 
 def _run_manim_cli_if_requested() -> bool:
-    if len(sys.argv) >= 3 and sys.argv[1] == "-m" and sys.argv[2] == "manim":
+    module = _requested_module()
+    if module is not None:
         if sys.platform == "win32":
             os.environ.setdefault("PYTHONUTF8", "1")
             os.environ.setdefault("PYTHONIOENCODING", "utf-8")
@@ -57,8 +68,8 @@ def _run_manim_cli_if_requested() -> bool:
                     stream.reconfigure(encoding="utf-8", errors="replace")
                 except Exception:
                     pass
-        sys.argv = ["manim", *sys.argv[3:]]
-        runpy.run_module("manim", run_name="__main__", alter_sys=True)
+        sys.argv = [module, *sys.argv[3:]]
+        runpy.run_module(module, run_name="__main__", alter_sys=True)
         return True
     return False
 
