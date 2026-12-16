@@ -35,6 +35,28 @@ export interface SceneRenderMeta {
   error?: string | null;
 }
 
+/** The scene that was removed last, kept so that the removal can be undone. */
+export interface RemovedScene {
+  id: string;
+  name: string;
+  index: number;
+  payload: SceneDiskPayload;
+  /** It was the open tab, so bringing it back opens it again. */
+  wasActive: boolean;
+}
+
+/** The scene in another video format; camera moves keep their zoom. */
+function payloadInFormat(payload: SceneDiskPayload, format: VideoFormat): SceneDiskPayload {
+  const ratio = frameWidthFor(format) / frameWidthFor(payload.defaults.videoFormat);
+  return {
+    ...payload,
+    defaults: { ...payload.defaults, videoFormat: format },
+    items: payload.items.map((it) =>
+      it.kind === 'camera_move' && Number.isFinite(it.targetWidth) ? { ...it, targetWidth: it.targetWidth * ratio } : it,
+    ),
+  };
+}
+
 function payloadFromDiskScene(sf: ProjectSceneFile): SceneDiskPayload {
   const aud = sf.audioItems;
   return {
@@ -100,6 +122,8 @@ interface ProjectScenesStore {
   sceneRenderMeta: Record<string, SceneRenderMeta>;
   /** Copilot style notes saved with the project (see `MultiSceneProjectFile.copilotNotes`). */
   copilotNotes: string[];
+  /** Until it is brought back, dismissed, or another scene is removed. Not saved. */
+  removedScene: RemovedScene | null;
   setCopilotNotes: (notes: string[]) => void;
   addCopilotNote: (note: string) => void;
 
@@ -117,9 +141,15 @@ interface ProjectScenesStore {
   switchToScene: (id: string) => void;
   addScene: () => void;
   duplicateScene: (sourceId: string) => void;
+  /** Remove a scene (never the last one) and keep it in `removedScene`. */
   removeScene: (id: string) => void;
+  /** Bring back `removedScene` where it was. */
+  restoreRemovedScene: () => void;
+  dismissRemovedScene: () => void;
   renameSceneTab: (id: string, name: string) => void;
   moveScene: (id: string, dir: -1 | 1) => void;
+  /** Move a scene so that it ends up at `index`. The order is the order of the project video. */
+  moveSceneTo: (id: string, index: number) => void;
 
   toMultiSceneProjectFile: () => MultiSceneProjectFile;
   updateRenderMeta: (sceneId: string, meta: Partial<SceneRenderMeta>) => void;
@@ -153,6 +183,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
   activeSceneId: null,
   sceneRenderMeta: {},
   copilotNotes: [],
+  removedScene: null,
 
   setCopilotNotes: (notes) => set({ copilotNotes: normalizeCopilotNotes(notes) }),
   addCopilotNote: (note) => set((s) => ({ copilotNotes: normalizeCopilotNotes([...s.copilotNotes, note]) })),
@@ -211,7 +242,11 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
     const activeScene = multi.scenes.find((s) => s.id === activeId);
     if (!activeScene) return;
 
-    const replacedUrls = collectBlobUrls([snapshotEditorToDiskPayload(), ...Object.values(get().idleScenes)]);
+    const replacedUrls = collectBlobUrls([
+      snapshotEditorToDiskPayload(),
+      ...Object.values(get().idleScenes),
+      ...(get().removedScene ? [get().removedScene!.payload] : []),
+    ]);
     for (const url of collectBlobUrls(multi.scenes)) replacedUrls.delete(url);
     for (const url of keepCopiedObjectsForNextProject()) replacedUrls.delete(url);
 
@@ -227,6 +262,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
       activeSceneId: activeId,
       sceneRenderMeta: meta,
       copilotNotes: normalizeCopilotNotes(multi.copilotNotes),
+      removedScene: null,
     });
     for (const url of replacedUrls) URL.revokeObjectURL(url);
   },
@@ -285,14 +321,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
     useSceneStore.getState().setVideoFormat(format);
     const idle: Record<string, SceneDiskPayload> = {};
     for (const [id, payload] of Object.entries(get().idleScenes)) {
-      const ratio = frameWidthFor(format) / frameWidthFor(payload.defaults.videoFormat);
-      idle[id] = {
-        ...payload,
-        defaults: { ...payload.defaults, videoFormat: format },
-        items: payload.items.map((it) =>
-          it.kind === 'camera_move' && Number.isFinite(it.targetWidth) ? { ...it, targetWidth: it.targetWidth * ratio } : it,
-        ),
-      };
+      idle[id] = payloadInFormat(payload, format);
     }
     set({ idleScenes: idle });
   },
@@ -365,6 +394,7 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
       startFrameId: basePayload.startFrameId,
       items,
       audioItems: audioItems.length ? audioItems : undefined,
+      audioBed: basePayload.audioBed ? structuredClone(basePayload.audioBed) : undefined,
     };
 
     useSceneStore.getState().loadSceneDocument(payload, PROJECT_VERSION);
@@ -397,44 +427,66 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
     get().persistActiveIntoIdle();
     st = get();
 
-    const filtered = st.sceneIds.filter((x) => x !== id);
-    if (filtered.length === 0) return;
+    const index = st.sceneIds.indexOf(id);
+    const removedPayload = st.idleScenes[id];
+    if (index < 0 || !removedPayload) return;
 
+    const sceneIds = st.sceneIds.filter((x) => x !== id);
     const idle = { ...st.idleScenes };
     delete idle[id];
+    const tabs = { ...st.sceneTabNames };
+    delete tabs[id];
+    const meta = { ...st.sceneRenderMeta };
+    delete meta[id];
 
-    const nextTabs = { ...st.sceneTabNames };
-    delete nextTabs[id];
-
-    const nextMeta = { ...st.sceneRenderMeta };
-    delete nextMeta[id];
-
-    if (st.activeSceneId === id) {
-      const cand = filtered[0]!;
-      const payload = idle[cand];
+    let activeSceneId = st.activeSceneId;
+    const wasActive = activeSceneId === id;
+    if (wasActive) {
+      // Open the scene that takes its place, or the one before it.
+      activeSceneId = sceneIds[Math.min(index, sceneIds.length - 1)]!;
+      const payload = idle[activeSceneId];
       if (!payload) return;
-
-      delete idle[cand];
-
+      delete idle[activeSceneId];
       useSceneStore.getState().loadSceneDocument(payload, PROJECT_VERSION);
-
-      set({
-        sceneIds: filtered,
-        idleScenes: idle,
-        activeSceneId: cand,
-        sceneTabNames: nextTabs,
-        sceneRenderMeta: nextMeta,
-      });
-    } else {
-      set({
-        sceneIds: filtered,
-        idleScenes: idle,
-        sceneTabNames: nextTabs,
-        sceneRenderMeta: nextMeta,
-        activeSceneId: st.activeSceneId,
-      });
     }
+
+    set({
+      sceneIds,
+      idleScenes: idle,
+      activeSceneId,
+      sceneTabNames: tabs,
+      sceneRenderMeta: meta,
+      removedScene: {
+        id,
+        name: st.sceneTabNames[id] ?? 'Scene',
+        index,
+        payload: removedPayload,
+        wasActive,
+      },
+    });
   },
+
+  restoreRemovedScene: () => {
+    const { removedScene: removed, sceneIds, sceneTabNames, sceneRenderMeta } = get();
+    if (!removed) return;
+    const ids = [...sceneIds];
+    ids.splice(removed.index, 0, removed.id);
+    // The project's video format may have changed in the meantime.
+    const payload = payloadInFormat(removed.payload, activeVideoFormat());
+    set({
+      sceneIds: ids,
+      idleScenes: { ...get().idleScenes, [removed.id]: payload },
+      sceneTabNames: { ...sceneTabNames, [removed.id]: removed.name },
+      sceneRenderMeta: {
+        ...sceneRenderMeta,
+        [removed.id]: { fingerprint: fingerprintSceneDiskPayload(payload), quality: '', error: null },
+      },
+      removedScene: null,
+    });
+    if (removed.wasActive) get().switchToScene(removed.id);
+  },
+
+  dismissRemovedScene: () => set({ removedScene: null }),
 
   renameSceneTab: (id, name) => {
     const t = name.trim();
@@ -444,13 +496,16 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
   },
 
   moveScene: (id, dir) => {
-    const st = get();
-    const ix = st.sceneIds.indexOf(id);
-    if (ix < 0) return;
-    const j = ix + dir;
-    if (j < 0 || j >= st.sceneIds.length) return;
-    const next = [...st.sceneIds];
-    [next[ix], next[j]] = [next[j]!, next[ix]!];
+    const ix = get().sceneIds.indexOf(id);
+    if (ix >= 0) get().moveSceneTo(id, ix + dir);
+  },
+
+  moveSceneTo: (id, index) => {
+    const { sceneIds } = get();
+    const from = sceneIds.indexOf(id);
+    if (from < 0 || index === from || index < 0 || index >= sceneIds.length) return;
+    const next = sceneIds.filter((x) => x !== id);
+    next.splice(index, 0, id);
     set({ sceneIds: next });
   },
 

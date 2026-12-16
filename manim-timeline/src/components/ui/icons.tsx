@@ -58,6 +58,13 @@ export const ChevronRightIcon = () => (
   </svg>
 );
 
+export const SearchIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <circle cx="7" cy="7" r="4" />
+    <path d="M10 10l3.5 3.5" />
+  </svg>
+);
+
 export const GridIcon = () => (
   <svg viewBox="0 0 16 16" {...stroke} strokeWidth={1.3}>
     <path d="M2 5.5h12M2 10.5h12M5.5 2v12M10.5 2v12" />

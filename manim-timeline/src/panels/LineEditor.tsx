@@ -19,6 +19,7 @@ import AudioBindingSelect from './AudioBindingSelect';
 import PropertyTabs from './PropertyTabs';
 import { appendCenterXStep, inkEdgeSteps, updateAxisStep, type ToEdgeCardinal } from '@/lib/quickLayout';
 import VisibleAtSceneStartRow from './VisibleAtSceneStartRow';
+import WritingPaceSection from './WritingPaceSection';
 import TargetAnimationEffectsNote from './TargetAnimationEffectsNote';
 import { Button, IconButton, Segmented } from '@/components/ui';
 
@@ -112,6 +113,9 @@ export default function LineEditor({ item }: LineEditorProps) {
   const centerX = useCallback(() => {
     set({ posSteps: appendCenterXStep(item.posSteps) });
   }, [item.posSteps, set]);
+
+  const severalSelected = useSceneStore((st) => st.selectedIds.size > 1);
+  const paceIds = useMemo(() => [item.id], [item.id]);
 
   const baseDir: TextBaseDir = item.baseDir ?? 'rtl';
 
@@ -493,6 +497,9 @@ export default function LineEditor({ item }: LineEditorProps) {
           step={1}
         />
       </div>
+
+      {/* With several objects selected, the section above the tabs covers the selected lines. */}
+      {!severalSelected && <WritingPaceSection ids={paceIds} />}
 
       <AudioBindingSelect
         value={item.audioTrackId}

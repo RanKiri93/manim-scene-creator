@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { itemClipDisplayName, itemKindLabel } from '@/lib/itemDisplayName';
 import { CloseIcon, IconButton, ItemTitle, KindSwatch, Segmented } from '@/components/ui';
 import AgentPanel from '@/agent/AgentPanel';
@@ -23,6 +23,7 @@ import SurroundingRectEditor from './SurroundingRectEditor';
 import ShapeEditor from './ShapeEditor';
 import ImageEditor from './ImageEditor';
 import MatrixEditor from './MatrixEditor';
+import WritingPaceSection from './WritingPaceSection';
 
 const DOCK_CLASS = 'flex w-[340px] shrink-0 flex-col border-l border-rule bg-panel';
 
@@ -33,6 +34,11 @@ const DOCK_CLASS = 'flex w-[340px] shrink-0 flex-col border-l border-rule bg-pan
 export default function PropertyPanel() {
   const inspectedId = useSceneStore((s) => s.inspectedId);
   const itemsMap = useSceneStore((s) => s.items);
+  const selectedIds = useSceneStore((s) => s.selectedIds);
+  const selectedLines = useMemo(
+    () => [...selectedIds].filter((id) => itemsMap.get(id)?.kind === 'textLine'),
+    [selectedIds, itemsMap],
+  );
   const clearSelection = useSceneStore((s) => s.clearSelection);
   const agentOpen = useSceneStore((s) => s.agentOpen);
   const setAgentOpen = useSceneStore((s) => s.setAgentOpen);
@@ -61,15 +67,25 @@ export default function PropertyPanel() {
     );
   }
 
+  const arrange = (
+    <>
+      <ArrangeSection />
+      {selectedLines.length > 1 && (
+        <WritingPaceSection ids={selectedLines} className="shrink-0 border-b border-rule px-4 pt-2 pb-3" />
+      )}
+    </>
+  );
+
   const item = inspectedId ? itemsMap.get(inspectedId) : undefined;
   if (!item) {
     return (
       <aside aria-label="Properties" className={DOCK_CLASS}>
         {dockSwitch}
-        <ArrangeSection />
+        {arrange}
         <p className="m-0 max-w-[32ch] px-4 pt-4 text-ctl text-chalk-faint">
           Select an item on the stage, in the item list or on the timeline to edit it here.
         </p>
+        {selectedIds.size === 0 && <WritingPaceSection className="mt-5 border-t border-rule px-4 pt-3" />}
       </aside>
     );
   }
@@ -134,7 +150,7 @@ export default function PropertyPanel() {
   return (
     <aside aria-label="Properties" className={DOCK_CLASS}>
       {dockSwitch}
-      <ArrangeSection />
+      {arrange}
       <div className="flex shrink-0 items-start gap-2 border-b border-rule pt-2 pr-2 pb-3 pl-4">
         <div className="min-w-0 flex-1">
           <ItemTitle className="text-title">

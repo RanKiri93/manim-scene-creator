@@ -76,6 +76,9 @@ export function contentKeyer(ignored: ReadonlySet<string>) {
 
 const { keyOf, sceneKey } = contentKeyer(DERIVED_FIELDS);
 
+/** {@link projectContentKey} for a single scene. */
+export const sceneContentKey = sceneKey;
+
 export interface ProjectContent {
   sceneIds: string[];
   sceneTabNames: Record<string, string>;

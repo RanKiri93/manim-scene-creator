@@ -32,6 +32,7 @@ import { currentProjectContentKey, useProjectScenesStore } from '@/store/useProj
 import { startRecovery, useRecoveryStore } from '@/services/recovery';
 import RecoveryBanner from '@/components/RecoveryBanner';
 import SceneTabsBar from '@/components/SceneTabsBar';
+import RemovedSceneBar from '@/components/RemovedSceneBar';
 import { Button, IconButton, RedoIcon, UndoIcon } from '@/components/ui';
 
 const TOOLBAR_WIDTH_STORAGE_KEY = 'manim-timeline-add-toolbar-width';
@@ -486,6 +487,7 @@ export default function App() {
       </header>
 
       <RecoveryBanner isDirty={isDirty} />
+      <RemovedSceneBar />
 
       {/* Main content: list, insert rail, canvas, docked properties; export/audio/Copilot float */}
       <div className="flex flex-1 min-h-0 relative overflow-hidden">

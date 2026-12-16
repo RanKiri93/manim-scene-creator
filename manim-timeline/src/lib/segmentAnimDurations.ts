@@ -13,16 +13,23 @@ const LAYOUT_COMMANDS = new Set([
 ]);
 
 /**
- * How much there is to write in a segment: about one per glyph (a Hebrew letter, a digit, a
- * symbol such as `\alpha` or `\leq`), plus one so a one-letter segment still gets a moment.
- * Whitespace-only segments weigh almost nothing.
+ * Glyphs to write in a segment: a Hebrew letter, a digit, or a symbol such as `\alpha` or `\leq`.
+ * Spaces and TeX commands that draw nothing do not count.
  */
-export function segmentWriteWeight(seg: Pick<SegmentStyle, 'text' | 'isMath'>): number {
-  const glyphs = seg.text
+export function segmentGlyphCount(seg: Pick<SegmentStyle, 'text' | 'isMath'>): number {
+  return seg.text
     .replace(/\\\\(\[[^\]]*\])?/g, ' ')
     .replace(/\\([a-zA-Z]+)/g, (_m, name: string) => (LAYOUT_COMMANDS.has(name) ? ' ' : '#'))
     .replace(/\\./g, ' ')
     .replace(/[\s{}^_$&]/g, '').length;
+}
+
+/**
+ * How much there is to write in a segment: one per glyph, plus one so a one-letter segment still
+ * gets a moment. Whitespace-only segments weigh almost nothing.
+ */
+export function segmentWriteWeight(seg: Pick<SegmentStyle, 'text' | 'isMath'>): number {
+  const glyphs = segmentGlyphCount(seg);
   return glyphs === 0 ? 0.25 : glyphs + 1;
 }
 

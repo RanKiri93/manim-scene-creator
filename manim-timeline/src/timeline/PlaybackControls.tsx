@@ -21,7 +21,7 @@ export default function PlaybackControls() {
   const itemsMap = useSceneStore((s) => s.items);
   const frames = useSceneStore((s) => s.frames);
   const startFrameId = useSceneStore((s) => s.startFrameId);
-  const getSceneDuration = useSceneStore((s) => s.getSceneDuration);
+  const duration = useSceneStore((s) => s.getSceneDuration());
 
   const audioItemCount = useSceneStore((s) => s.audioItems.length);
   const audioReferenceId = useSceneStore((s) => s.audioReferenceId);
@@ -37,8 +37,6 @@ export default function PlaybackControls() {
   const timelineRangeRequest = useSceneStore((s) => s.timelineRangeRequest);
   const requestTimelineRange = useSceneStore((s) => s.requestTimelineRange);
   const showSurgeryDialog = surgeryDialogOpen || timelineRangeRequest != null;
-
-  const duration = useMemo(() => getSceneDuration(), [getSceneDuration]);
 
   // Global playback is locked while any function series or point sequence has validation errors
   const fsErrorLabels = useMemo(() => {

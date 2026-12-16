@@ -5,7 +5,7 @@ import type { MultiSceneProjectFile, ProjectSceneFile } from '@/types/scene';
 import { MULTISCENE_PROJECT_KIND } from '@/types/scene';
 import { createCameraMove, defaultFrames, defaultSceneDefaults, createTextLine } from '@/store/factories';
 import { useSceneStore } from '@/store/useSceneStore';
-import { useProjectScenesStore } from '@/store/useProjectScenesStore';
+import { currentProjectContentKey, useProjectScenesStore } from '@/store/useProjectScenesStore';
 import { legacyProjectFileToMultiScene } from '@/lib/multisceneNormalize';
 import type { ProjectFile } from '@/types/scene';
 
@@ -160,5 +160,89 @@ describe('useProjectScenesStore', () => {
     };
     const wrapped = legacyProjectFileToMultiScene(legacy);
     expect(wrapped.scenes).toHaveLength(1);
+  });
+
+  describe('scene tabs', () => {
+    const scenes = () => useProjectScenesStore.getState();
+    const firstRaw = () => (useSceneStore.getState().items.values().next().value as { raw: string }).raw;
+    const names = () => scenes().sceneIds.map((id) => scenes().sceneTabNames[id]);
+
+    it('moveSceneTo puts a scene at an index, and the project file follows', () => {
+      const multi = buildTwoSceneProject();
+      scenes().loadFromNormalizedMulti(multi);
+      scenes().addScene();
+      const third = scenes().sceneIds[2]!;
+      scenes().renameSceneTab(third, 'Tab3');
+      scenes().moveSceneTo(third, 0);
+      expect(names()).toEqual(['Tab3', 'Tab1', 'Tab2']);
+      expect(scenes().activeSceneId).toBe(third);
+      scenes().moveSceneTo(third, 1);
+      scenes().moveSceneTo(third, 7);
+      scenes().moveScene(third, 1);
+      scenes().moveScene(third, 1);
+      expect(names()).toEqual(['Tab1', 'Tab2', 'Tab3']);
+      scenes().moveScene(third, -1);
+      expect(scenes().toMultiSceneProjectFile().scenes.map((s) => s.name)).toEqual(['Tab1', 'Tab3', 'Tab2']);
+    });
+
+    it('duplicates the only scene, with its music bed', () => {
+      const multi = buildTwoSceneProject();
+      const bed: ProjectSceneFile['audioBed'] = { audioUrl: 'http://x/bed.wav', gainDb: -20, kind: 'music' };
+      multi.scenes = [{ ...multi.scenes[0]!, audioBed: bed }];
+      scenes().loadFromNormalizedMulti(multi);
+      scenes().duplicateScene(scenes().activeSceneId!);
+      expect(names()).toEqual(['Tab1', 'Tab1 copy']);
+      expect(useSceneStore.getState().audioBed).toMatchObject({ audioUrl: 'http://x/bed.wav', gainDb: -20 });
+      expect(scenes().toMultiSceneProjectFile().scenes.map((s) => s.audioBed?.gainDb)).toEqual([-20, -20]);
+    });
+
+    it('removing the open scene opens its neighbor, and it can be brought back unchanged', () => {
+      scenes().loadFromNormalizedMulti(buildTwoSceneProject());
+      scenes().addScene();
+      const second = scenes().sceneIds[1]!;
+      scenes().switchToScene(second);
+      useSceneStore.getState().setDefaults({ sceneName: 'Edited' });
+      const before = currentProjectContentKey();
+
+      scenes().removeScene(second);
+      expect(scenes().sceneIds).not.toContain(second);
+      expect(scenes().activeSceneId).toBe(scenes().sceneIds[1]);
+      expect(currentProjectContentKey()).not.toBe(before);
+      expect(scenes().toMultiSceneProjectFile().scenes).toHaveLength(2);
+
+      scenes().restoreRemovedScene();
+      expect(scenes().sceneIds[1]).toBe(second);
+      expect(scenes().activeSceneId).toBe(second);
+      expect(scenes().removedScene).toBeNull();
+      expect(firstRaw()).toBe('beta-marker');
+      expect(useSceneStore.getState().defaults.sceneName).toBe('Edited');
+      expect(currentProjectContentKey()).toBe(before);
+    });
+
+    it('a scene that comes back takes the video format the project has now', () => {
+      const multi = buildTwoSceneProject();
+      scenes().loadFromNormalizedMulti(multi);
+      const [first, second] = scenes().sceneIds as [string, string];
+      scenes().removeScene(second);
+      scenes().setProjectVideoFormat('9:16');
+      scenes().restoreRemovedScene();
+      expect(scenes().activeSceneId).toBe(first);
+      const back = scenes().toMultiSceneProjectFile().scenes[1]!;
+      expect(back.defaults.videoFormat).toBe('9:16');
+      const cam = back.items.find((it) => it.id === 'camera-two') as { targetWidth: number };
+      expect(cam.targetWidth).toBeCloseTo(4.5);
+      scenes().setProjectVideoFormat('16:9');
+    });
+
+    it('keeps the last scene, and forgets a removed one when another project opens', () => {
+      scenes().loadFromNormalizedMulti(buildTwoSceneProject());
+      scenes().removeScene(scenes().sceneIds[0]!);
+      expect(firstRaw()).toBe('beta-marker');
+      scenes().removeScene(scenes().sceneIds[0]!);
+      expect(names()).toEqual(['Tab2']);
+      expect(scenes().removedScene?.name).toBe('Tab1');
+      scenes().loadFromNormalizedMulti(buildTwoSceneProject());
+      expect(scenes().removedScene).toBeNull();
+    });
   });
 });

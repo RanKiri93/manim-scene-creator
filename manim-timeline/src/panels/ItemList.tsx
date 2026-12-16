@@ -7,6 +7,7 @@ import { matrixStepTitle } from '@/lib/matrixSteps';
 import { isMultiSelectModifier } from '@/lib/uiModifiers';
 import { associatedFrameId, frameDisplayName, readingOrderFrames } from '@/lib/frameGrid';
 import { cx } from '@/lib/cx';
+import FindReplace from '@/panels/FindReplace';
 import {
   CloseIcon,
   DuplicateIcon,
@@ -275,6 +276,7 @@ export default function ItemList() {
             </option>
           ))}
         </Select>
+        <FindReplace />
       </div>
 
       <Segmented

@@ -18,6 +18,8 @@ type FloatingPanelProps = {
   onClose: () => void;
   children: ReactNode;
   defaultSize?: FloatingPanelSize;
+  /** Where the panel opens; default: top right, over the inspector. */
+  initialPosition?: { x: number; y: number };
 };
 
 export default function FloatingPanel({
@@ -25,13 +27,15 @@ export default function FloatingPanel({
   onClose,
   children,
   defaultSize = DEFAULT_SIZE,
+  initialPosition,
 }: FloatingPanelProps) {
-  const [pos, setPos] = useState(() => defaultPosition(defaultSize));
+  const [pos, setPos] = useState(() => initialPosition ?? defaultPosition(defaultSize));
   const posRef = useRef(pos);
-  posRef.current = pos;
-
   const sizeRef = useRef(defaultSize);
-  sizeRef.current = defaultSize;
+  useEffect(() => {
+    posRef.current = pos;
+    sizeRef.current = defaultSize;
+  });
 
   const dragRef = useRef<{ active: boolean; offsetX: number; offsetY: number } | null>(null);
 
