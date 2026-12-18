@@ -34,6 +34,7 @@ import RecoveryBanner from '@/components/RecoveryBanner';
 import SceneTabsBar from '@/components/SceneTabsBar';
 import RemovedSceneBar from '@/components/RemovedSceneBar';
 import { Button, IconButton, RedoIcon, UndoIcon } from '@/components/ui';
+import ShortcutsPanel from '@/panels/ShortcutsPanel';
 
 const TOOLBAR_WIDTH_STORAGE_KEY = 'manim-timeline-add-toolbar-width';
 const INSERT_SIDEBAR_COLLAPSED_KEY = 'manim-timeline-insert-sidebar-collapsed';
@@ -441,6 +442,7 @@ export default function App() {
           <SceneTabsBar />
         </div>
         <div className="flex shrink-0 items-center gap-1 border-l border-rule pl-3">
+          <ShortcutsPanel />
           <IconButton label="Undo" title="Undo (Ctrl+Z, ⌘+Z)" onClick={undo} disabled={!canUndo}>
             <UndoIcon />
           </IconButton>

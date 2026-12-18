@@ -99,7 +99,7 @@ describe('insert search', () => {
 });
 
 describe('insert search shortcut', () => {
-  const key = (k: string, code: string, mods: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey', boolean>> = {}) => ({
+  const key = (k: string, code: string, mods: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>> = {}) => ({
     key: k,
     code,
     ctrlKey: false,
@@ -114,6 +114,11 @@ describe('insert search shortcut', () => {
     expect(isInsertSearchShortcut(key('/', 'KeyQ'))).toBe(true); // Hebrew layout
     expect(isInsertSearchShortcut(key('/', 'Slash', { ctrlKey: true }))).toBe(false);
     expect(isInsertSearchShortcut(key('a', 'KeyA'))).toBe(false);
+  });
+
+  it('leaves "?" to the shortcuts list', () => {
+    expect(isInsertSearchShortcut(key('?', 'Slash', { shiftKey: true }))).toBe(false);
+    expect(isInsertSearchShortcut(key('F1', 'F1'))).toBe(false);
   });
 
   it('never fires while typing in a field', () => {

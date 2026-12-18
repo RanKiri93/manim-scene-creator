@@ -126,3 +126,24 @@ export const SpaceXIcon = () => (
     <path d="M6.5 4.5h3v7h-3z" />
   </svg>
 );
+
+export const KeyboardIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <rect x="1.5" y="4" width="13" height="8.5" rx="1.5" />
+    <path d="M4 6.8h.01M6.7 6.8h.01M9.3 6.8h.01M12 6.8h.01M5 10h6" />
+  </svg>
+);
+
+export const LockIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+  </svg>
+);
+
+export const UnlockIcon = () => (
+  <svg viewBox="0 0 16 16" {...stroke}>
+    <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+    <path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7" />
+  </svg>
+);
