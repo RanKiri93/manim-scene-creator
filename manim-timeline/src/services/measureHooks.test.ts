@@ -21,11 +21,28 @@ describe('staleTextLines', () => {
 
   it('trusts a line first met with a measure or an error, then re-measures it when it changes', () => {
     const seen = new Map<ItemId, string>();
-    const a = line('a', 'x', { measure: measured });
+    const a = line('a', 'x', { measure: measured, previewDataUrl: 'data:image/png;base64,AA==' });
     const b = line('b', 'bad', { measureError: 'TeX error' });
     expect(staleTextLines(map(a, b), seen, true)).toEqual([]);
     const edited = { ...a, raw: 'x + 1' };
     expect(staleTextLines(map(edited, b), seen, true).map((s) => s.item.id)).toEqual(['a']);
+  });
+
+  it('re-measures a loaded line that has a measure but no preview, once, when previews are on', () => {
+    // The canvas draws a line only from `previewDataUrl`; a PNG left in `measure` is not enough.
+    const noPreview = { ...measured, pngBase64: null } as MeasureResult;
+    const a = line('a', 'x', { measure: noPreview, previewDataUrl: null });
+    const errored = line('b', 'bad', { measure: noPreview, previewDataUrl: null, measureError: 'TeX error' });
+    const seen = new Map<ItemId, string>();
+    expect(staleTextLines(map(a, errored), seen, true).map((s) => s.item.id)).toEqual(['a']);
+    // The hook records the key when it sends the request; the same line is not asked for again.
+    seen.set('a', textLineMeasureKey(a, true));
+    expect(staleTextLines(map(a, errored), seen, true)).toEqual([]);
+  });
+
+  it('trusts a measured line without a preview when previews are off', () => {
+    const a = line('a', 'x', { measure: measured, previewDataUrl: null });
+    expect(staleTextLines(map(a), new Map(), false)).toEqual([]);
   });
 
   it('does not repeat a line already requested under the same key', () => {

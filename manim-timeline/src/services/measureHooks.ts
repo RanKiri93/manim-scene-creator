@@ -72,7 +72,10 @@ export function textLineMeasureKey(item: TextLineItem, includePreview: boolean):
 /**
  * Text lines that need a (new) measure. `seen` maps a line id to the key it was last measured
  * (or is being measured) under; it is updated in place. A line met for the first time that already
- * has a measure or an error (a loaded project, an earlier session) is trusted as is.
+ * has a measure or an error (a loaded project, an earlier session) is trusted as is, except a
+ * measure without its preview when previews are wanted: the canvas draws a line only from
+ * `previewDataUrl`, so that line is measured again. An error is still trusted, so a TeX error
+ * does not loop.
  */
 export function staleTextLines(
   items: ReadonlyMap<ItemId, SceneItem>,
@@ -85,7 +88,8 @@ export function staleTextLines(
     const key = textLineMeasureKey(item, includePreview);
     const last = seen.get(item.id);
     if (last === key) continue;
-    if (last === undefined && (item.measure || item.measureError)) {
+    const missingPreview = includePreview && !item.previewDataUrl;
+    if (last === undefined && (item.measureError || (item.measure && !missingPreview))) {
       seen.set(item.id, key);
       continue;
     }
