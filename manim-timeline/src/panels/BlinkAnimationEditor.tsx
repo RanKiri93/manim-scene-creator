@@ -27,6 +27,7 @@ import {
 import MathSubobjectPicker from './MathSubobjectPicker';
 import MatrixCellPicker from './MatrixCellPicker';
 import { matrixViewAt } from '@/lib/matrixSteps';
+import ProjectColorSwatches from '@/components/ProjectColorSwatches';
 
 interface BlinkAnimationEditorProps {
   item: BlinkAnimationItem;
@@ -301,6 +302,11 @@ export default function BlinkAnimationEditor({ item }: BlinkAnimationEditorProps
                       }
                       onChange={(e) => patchRow(index, { blinkColor: e.target.value })}
                       className="mt-0.5 w-full h-7 bg-raised border border-rule rounded-ctl"
+                    />
+                    <ProjectColorSwatches
+                      className="mt-1"
+                      value={row.blinkColor}
+                      onPick={(hex) => patchRow(index, { blinkColor: hex })}
                     />
                   </label>
                 )}

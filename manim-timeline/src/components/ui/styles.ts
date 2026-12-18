@@ -8,7 +8,7 @@ export const focusRing =
 /** Text inputs, selects and textareas share one surface. */
 export const fieldSurface =
   'w-full rounded-ctl border border-rule bg-raised text-ctl text-chalk placeholder:text-chalk-faint ' +
-  'hover:border-chalk-faint/60 focus:border-chalk-faint focus:outline-none ' +
+  'hover:border-chalk-faint/60 focus:border-chalk-faint focus:outline-none aria-invalid:border-danger ' +
   'disabled:cursor-not-allowed disabled:opacity-50 ' +
   focusRing;
 

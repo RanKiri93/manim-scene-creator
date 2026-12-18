@@ -34,6 +34,7 @@ import {
   isGraphFollowTarget,
   resolveGraphDotPosition,
 } from '@/lib/graphMotion';
+import ProjectColorSwatches from '@/components/ProjectColorSwatches';
 
 function defaultParametricPath() {
   return {
@@ -358,6 +359,11 @@ export default function TargetAnimationEditor({ item }: TargetAnimationEditorPro
                       }
                       onChange={(e) => patchRow(index, { color: e.target.value })}
                       className="mt-0.5 w-full h-7 bg-raised border border-rule rounded-ctl"
+                    />
+                    <ProjectColorSwatches
+                      className="mt-1"
+                      value={row.color}
+                      onPick={(hex) => patchRow(index, { color: hex })}
                     />
                   </label>
                 )}
