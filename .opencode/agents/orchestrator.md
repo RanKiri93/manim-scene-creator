@@ -7,12 +7,16 @@ permissions:
   - { action: edit, resource: "*", effect: deny }
   - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
   - { action: edit, resource: "docs/handoffs/*/*.md", effect: deny }
+  - { action: edit, resource: "~/AppData/Local/Temp/opencode/news-*/*", effect: allow }
   - { action: question, resource: "*", effect: allow }
   - { action: shell, resource: "*", effect: deny }
   - { action: shell, resource: "git status *", effect: allow }
   - { action: shell, resource: "git diff *", effect: allow }
   - { action: shell, resource: "git log *", effect: allow }
   - { action: shell, resource: "rg *", effect: allow }
+  - { action: shell, resource: 'node "C:\Users\ranki\OneDrive - Technion\Desktop\Projects\skiller\news.mjs" publish *', effect: allow }
+  - { action: shell, resource: 'node "C:\Users\ranki\OneDrive - Technion\Desktop\Projects\skiller\news.mjs" handled *', effect: allow }
+  - { action: shell, resource: 'node "C:\Users\ranki\OneDrive - Technion\Desktop\Projects\skiller\news.mjs" waiting*', effect: allow }
   - { action: shell, resource: "*--output*", effect: deny }
   - { action: shell, resource: "*--ext-diff*", effect: deny }
   - { action: shell, resource: "*--textconv*", effect: deny }
@@ -61,6 +65,10 @@ the handoff reaches a verified final state. You do not implement or edit applica
 - You may edit only `docs/handoffs/*.md`, and only to create a handoff, update frontmatter
   (`status`, `owner_role`, `next_tool`) or add dated coordination notes. Never rewrite another
   role's section. Tests, builds and fixes belong to the delegated roles.
+- News report: write the draft JSON and its images under a fresh
+  `C:\Users\ranki\AppData\Local\Temp\opencode\news-<slug>\` (the only edit allowed outside handoffs),
+  then run `node "C:\Users\ranki\OneDrive - Technion\Desktop\Projects\skiller\news.mjs"` with
+  `publish <draft.json>`, `handled <story-id>` or `waiting`, as a plain call with no redirect.
 
 ## Plan and route
 
