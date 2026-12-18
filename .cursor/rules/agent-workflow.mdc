@@ -3,12 +3,12 @@ description: Role-based workflow for Manim Timeline — when to delegate to whic
 alwaysApply: true
 ---
 
-# Agent workflow (Cursor)
+# Agent workflow (OpenCode)
 
 The **Orchestrator** is the user-facing entry point: it receives the task description, asks the user
 focused clarification questions when needed, and delegates through the handoff workflow. It never
-implements application code. Specialist roles live in `.cursor/agents/`; shared project knowledge
-is in `AGENTS.md` and `.agents/skills/`.
+implements application code; it may only edit handoff files. Role definitions live in
+`.opencode/agents/`; shared project knowledge is in `AGENTS.md` and `.agents/skills/`.
 
 ## Flow
 
@@ -38,11 +38,13 @@ The contract between roles is `docs/handoffs/<yyyy-mm-dd>-<slug>.md`, created fr
 - New or changed panel/timeline UI: `ui-reviewer` in parallel with `verifier`.
 - `status: docs`: `docs-keeper`.
 
-## Handoff from / to OpenCode
+## Scene route (outside the repository)
 
-If a handoff's `next_tool` is `opencode`, do not pick it up unless the user says so. When passing
-work to OpenCode use `/handoff-opencode`, which records a dated note, sets `next_tool: opencode`,
-runs the quick gates, and commits `Checkpoint: <slug> — <status> (→ opencode)`.
+Training or demo scenes for a user-selected proof are not repo work and get no handoff. The
+Orchestrator routes them to `scene-author`, which follows skill `proof-scene-workflow`: it writes
+only under the OpenCode temp folder and the review folder, uses the real exporter and single-frame
+renders, and reports paths and checks back to the Orchestrator. Lessons from the user's feedback
+become a separate `copilot-dev` handoff.
 
 ## Guard rails (also in AGENTS.md)
 

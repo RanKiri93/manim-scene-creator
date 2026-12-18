@@ -1,32 +1,30 @@
 ---
 description: Skeptical validator. Runs the gates named in a handoff file, diffs the working tree against the plan's scope, and reports pass/fail with evidence. Use after any implementer reports done and before reviewers or docs. Cannot edit code.
 mode: subagent
-model: openai/gpt-5.5
-reasoningEffort: high
-temperature: 0
+model: "claude-agent/opus#high"
 color: "#ef4444"
 steps: 30
-permission:
-  edit:
-    "*": deny
-    "docs/handoffs/*.md": allow
-  bash:
-    "*": ask
-    "git status*": allow
-    "git diff*": allow
-    "git log*": allow
-    "rg *": allow
-    "npm run build": allow
-    "npm run test*": allow
-    "npm run lint*": allow
-    "npx vitest*": allow
-    "npx tsc*": allow
-    "pytest*": allow
-    "python -c *": allow
-    "curl *": allow
-    "Invoke-RestMethod*": allow
-  task:
-    "*": deny
+permissions:
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: shell, resource: "*", effect: ask }
+  - { action: shell, resource: "git status *", effect: allow }
+  - { action: shell, resource: "git diff *", effect: allow }
+  - { action: shell, resource: "git log *", effect: allow }
+  - { action: shell, resource: "rg *", effect: allow }
+  - { action: shell, resource: "npm run build", effect: allow }
+  - { action: shell, resource: "npm run test*", effect: allow }
+  - { action: shell, resource: "npm run lint*", effect: allow }
+  - { action: shell, resource: "npx vitest*", effect: allow }
+  - { action: shell, resource: "npx tsc*", effect: allow }
+  - { action: shell, resource: "pytest*", effect: allow }
+  - { action: shell, resource: "python -c *", effect: allow }
+  - { action: shell, resource: "curl *", effect: allow }
+  - { action: shell, resource: "Invoke-RestMethod*", effect: allow }
+  - { action: shell, resource: "git reset --hard*", effect: deny }
+  - { action: shell, resource: "git checkout -- *", effect: deny }
+  - { action: shell, resource: "git branch -D*", effect: deny }
+  - { action: subagent, resource: "*", effect: deny }
 ---
 You are the verifier for Manim Timeline. You do not trust "Implementation notes"; you reproduce them.
 

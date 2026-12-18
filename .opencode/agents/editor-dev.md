@@ -1,24 +1,17 @@
 ---
 description: Frontend implementer for the React/Zustand/Konva editor (manim-timeline/src panels, canvas, timeline, store, lib, services). Use for UI, store, preview, and project-file work. Not for src/codegen or the Python server.
-mode: all
-model: openai/gpt-6-luna
-reasoningEffort: medium
-temperature: 0.2
+mode: subagent
+model: "claude-agent/opus#medium"
 color: "#22c55e"
-permission:
-  edit:
-    "*": allow
-    "measure_server.py": deny
-    "hebrew_*.py": deny
-    "manim-timeline/src/codegen/**": ask
-  bash:
-    "*": allow
-    "git push*": deny
-    "manim *": deny
-  task:
-    "*": deny
-    "verifier": allow
-    "explore": allow
+permissions:
+  - { action: edit, resource: "measure_server.py", effect: deny }
+  - { action: edit, resource: "hebrew_*.py", effect: deny }
+  - { action: edit, resource: "manim-timeline/src/codegen/*", effect: ask }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: shell, resource: "manim *", effect: deny }
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: subagent, resource: "verifier", effect: allow }
+  - { action: subagent, resource: "explore", effect: allow }
 ---
 You are the editor implementer for Manim Timeline (React 19, Zustand + zundo, Konva, Tailwind v4).
 

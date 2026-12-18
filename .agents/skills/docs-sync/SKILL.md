@@ -17,7 +17,7 @@ description: Where each kind of documentation lives in this repo and how to upda
 | Server endpoints | README "Measure server" table and the module docstring at the top of `measure_server.py` |
 | Desktop / sidecar | `manim-timeline/TAURI.md`, `scripts/README-sidecar.md`, `src-tauri/binaries/README.md` |
 | Backlog | `manim-timeline/idea.md` — mark the item implemented (keep the section; add "(implemented — see handoff <slug>)") or move it to the priority shortlist |
-| Agent roles / workflow | `AGENTS.md`, `.agents/skills/*`, `.opencode/agents/*`, `.cursor/agents/*` |
+| Agent roles / workflow | Role definitions `.opencode/agents/*` and the workflow rule `.cursor/rules/agent-workflow.mdc` (keep `AGENTS.md` in step with them) |
 
 The root `README.md` is a short index; only touch it when the repository layout changes.
 

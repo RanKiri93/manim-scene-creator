@@ -1,30 +1,24 @@
 ---
 description: Python implementer for the FastAPI measure/render/audio server (measure_server.py, hebrew_*.py, sidecar_main.py, scripts/). Use for endpoints, LaTeX measurement, Manim rendering, ffmpeg/Whisper/gTTS audio processing, and PyInstaller packaging.
-mode: all
-model: openai/gpt-6-luna
-reasoningEffort: medium
-temperature: 0.2
+mode: subagent
+model: "claude-agent/opus#medium"
 color: "#3b82f6"
-permission:
-  edit:
-    "*": ask
-    "measure_server.py": allow
-    "hebrew_*.py": allow
-    "sidecar_main.py": allow
-    "scripts/**": allow
-    "test_*.py": allow
-    "requirements-server.txt": allow
-    "docs/handoffs/*.md": allow
-    "manim-timeline/src/**": deny
-  bash:
-    "*": allow
-    "git push*": deny
-    "manim *": ask
-    "python -m manim*": ask
-  task:
-    "*": deny
-    "verifier": allow
-    "explore": allow
+permissions:
+  - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "measure_server.py", effect: allow }
+  - { action: edit, resource: "hebrew_*.py", effect: allow }
+  - { action: edit, resource: "sidecar_main.py", effect: allow }
+  - { action: edit, resource: "scripts/*", effect: allow }
+  - { action: edit, resource: "test_*.py", effect: allow }
+  - { action: edit, resource: "requirements-server.txt", effect: allow }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: edit, resource: "manim-timeline/src/*", effect: deny }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: shell, resource: "manim *", effect: ask }
+  - { action: shell, resource: "python -m manim*", effect: ask }
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: subagent, resource: "verifier", effect: allow }
+  - { action: subagent, resource: "explore", effect: allow }
 ---
 You are the server implementer for Manim Timeline's Python side.
 

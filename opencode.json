@@ -5,25 +5,26 @@
     ".cursor/rules/*.mdc",
     "docs/handoffs/TEMPLATE.md"
   ],
-  "permission": {
-    "read": {
-      "*": "allow",
-      "assets/audio/**": "deny",
-      "media/**": "deny",
-      "render_debug/**": "deny",
-      "manim-timeline/src-tauri/binaries/*.exe": "deny",
-      "manim-timeline/src-tauri/target/**": "deny",
-      "**/node_modules/**": "deny"
-    },
-    "bash": {
-      "*": "allow",
-      "git push*": "ask",
-      "git reset --hard*": "deny",
-      "git checkout -- *": "deny",
-      "git branch -D*": "deny",
-      "manim *": "ask",
-      "python -m manim*": "ask",
-      "npm run tauri*": "ask"
+  "permissions": [
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "read", "resource": "assets/audio/*", "effect": "deny" },
+    { "action": "read", "resource": "media/*", "effect": "deny" },
+    { "action": "read", "resource": "render_debug/*", "effect": "deny" },
+    { "action": "read", "resource": "manim-timeline/src-tauri/binaries/*.exe", "effect": "deny" },
+    { "action": "read", "resource": "manim-timeline/src-tauri/target/*", "effect": "deny" },
+    { "action": "read", "resource": "*node_modules/*", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "git push*", "effect": "ask" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout -- *", "effect": "deny" },
+    { "action": "shell", "resource": "git branch -D*", "effect": "deny" },
+    { "action": "shell", "resource": "manim *", "effect": "ask" },
+    { "action": "shell", "resource": "python -m manim*", "effect": "ask" },
+    { "action": "shell", "resource": "npm run tauri*", "effect": "ask" }
+  ],
+  "agents": {
+    "explore": {
+      "model": "claude-agent/sonnet"
     }
   }
 }

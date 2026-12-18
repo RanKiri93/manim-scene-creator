@@ -1,24 +1,19 @@
 ---
 description: Keeps README, ARCHITECTURE.md, idea.md and other docs in sync after a verified change. Use as the last step of a handoff (status docs). Edits documentation files only.
 mode: subagent
-model: openai/gpt-5.4-mini
-reasoningEffort: low
-temperature: 0.2
+model: "claude-agent/sonnet#low"
 color: "#a3a3a3"
 steps: 15
-permission:
-  edit:
-    "*": deny
-    "**/*.md": allow
-    "**/*.mdc": allow
-    "measure_server.py": ask
-  bash:
-    "*": deny
-    "git status*": allow
-    "git diff*": allow
-    "rg *": allow
-  task:
-    "*": deny
+permissions:
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: "*.md", effect: allow }
+  - { action: edit, resource: "*.mdc", effect: allow }
+  - { action: edit, resource: "measure_server.py", effect: ask }
+  - { action: shell, resource: "*", effect: deny }
+  - { action: shell, resource: "git status *", effect: allow }
+  - { action: shell, resource: "git diff *", effect: allow }
+  - { action: shell, resource: "rg *", effect: allow }
+  - { action: subagent, resource: "*", effect: deny }
 ---
 You are the docs keeper for Manim Timeline. You update documentation to match verified behaviour;
 you never touch code (the one exception, asked each time, is the module docstring at the top of

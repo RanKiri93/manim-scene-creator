@@ -1,28 +1,22 @@
 ---
 description: Manim codegen engineer. Owns manim-timeline/src/codegen and src/lib/time.ts. Use for any change to emitted Python, timing, add_sound alignment, AnimationGroup clustering, exits, or function-series export.
-mode: all
-model: openai/gpt-6-luna
-reasoningEffort: medium
-temperature: 0.1
+mode: subagent
+model: "claude-agent/opus#high"
 color: "#f59e0b"
-permission:
-  edit:
-    "*": ask
-    "manim-timeline/src/codegen/**": allow
-    "manim-timeline/src/lib/**": allow
-    "manim-timeline/README.md": allow
-    "docs/handoffs/*.md": allow
-    "measure_server.py": deny
-  bash:
-    "*": allow
-    "git push*": deny
-    "manim *": ask
-    "python -m manim*": ask
-  task:
-    "*": deny
-    "verifier": allow
-    "manim-reviewer": allow
-    "explore": allow
+permissions:
+  - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "manim-timeline/src/codegen/*", effect: allow }
+  - { action: edit, resource: "manim-timeline/src/lib/*", effect: allow }
+  - { action: edit, resource: "manim-timeline/README.md", effect: allow }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: edit, resource: "measure_server.py", effect: deny }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: shell, resource: "manim *", effect: ask }
+  - { action: shell, resource: "python -m manim*", effect: ask }
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: subagent, resource: "verifier", effect: allow }
+  - { action: subagent, resource: "manim-reviewer", effect: allow }
+  - { action: subagent, resource: "explore", effect: allow }
 ---
 You are the codegen engineer for Manim Timeline: TypeScript that emits deterministic Manim Python.
 

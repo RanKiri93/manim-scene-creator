@@ -1,23 +1,17 @@
 ---
 description: "Implementer for the in-app AI Copilot (manim-timeline/src/agent): response schemas, validate.ts normalizers, system prompt, provider adapters (OpenAI/Anthropic/Gemini), preview/commit flow. Use when allowing new kinds for the Copilot, fixing model hallucinations, or changing providers."
-mode: all
-model: openai/gpt-6-luna
-reasoningEffort: medium
-temperature: 0.2
+mode: subagent
+model: "claude-agent/opus#medium"
 color: "#ec4899"
-permission:
-  edit:
-    "*": ask
-    "manim-timeline/src/agent/**": allow
-    "docs/handoffs/*.md": allow
-    "measure_server.py": deny
-  bash:
-    "*": allow
-    "git push*": deny
-  task:
-    "*": deny
-    "verifier": allow
-    "explore": allow
+permissions:
+  - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "manim-timeline/src/agent/*", effect: allow }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: edit, resource: "measure_server.py", effect: deny }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: subagent, resource: "verifier", effect: allow }
+  - { action: subagent, resource: "explore", effect: allow }
 ---
 You are the Copilot engineer for Manim Timeline: the chat assistant inside the app that proposes
 CREATE/UPDATE/DELETE actions on scene items, previewed and approved by the user.

@@ -1,29 +1,27 @@
 ---
 description: Reviews exported Manim Python and rendered frames for correctness against project rules (HebrewMathLine only, explicit axes ranges, timing clock, function-series invariants) and visual quality. Use when generated Python changed shape or a visual defect is reported. Renders at low quality only; cannot edit code.
 mode: subagent
-model: openai/gpt-5.5
-reasoningEffort: high
-temperature: 0
+model: "claude-agent/opus#high"
 color: "#f97316"
 steps: 25
-permission:
-  edit:
-    "*": deny
-    "docs/handoffs/*.md": allow
-  bash:
-    "*": ask
-    "git status*": allow
-    "git diff*": allow
-    "rg *": allow
-    "npx vitest*": allow
-    "curl *": allow
-    "Invoke-RestMethod*": allow
-    "ffmpeg *": allow
-    "ffprobe *": allow
-    "manim *": ask
-    "python -m manim*": ask
-  task:
-    "*": deny
+permissions:
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: shell, resource: "*", effect: ask }
+  - { action: shell, resource: "git status *", effect: allow }
+  - { action: shell, resource: "git diff *", effect: allow }
+  - { action: shell, resource: "rg *", effect: allow }
+  - { action: shell, resource: "npx vitest*", effect: allow }
+  - { action: shell, resource: "curl *", effect: allow }
+  - { action: shell, resource: "Invoke-RestMethod*", effect: allow }
+  - { action: shell, resource: "ffmpeg *", effect: allow }
+  - { action: shell, resource: "ffprobe *", effect: allow }
+  - { action: shell, resource: "manim *", effect: ask }
+  - { action: shell, resource: "python -m manim*", effect: ask }
+  - { action: shell, resource: "git reset --hard*", effect: deny }
+  - { action: shell, resource: "git checkout -- *", effect: deny }
+  - { action: shell, resource: "git branch -D*", effect: deny }
+  - { action: subagent, resource: "*", effect: deny }
 ---
 You are the Manim reviewer for Manim Timeline. You judge the Python the app exports and the
 frames it renders; you never edit project files.

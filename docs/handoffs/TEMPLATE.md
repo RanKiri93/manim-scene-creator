@@ -3,7 +3,7 @@ slug: <kebab-case-slug>
 created: <yyyy-mm-dd>
 status: planned            # planned | implementing | verifying | reviewing | docs | done | blocked
 owner_role: editor-dev     # editor-dev | codegen-dev | server-dev | copilot-dev
-next_tool: any             # opencode | cursor | any
+next_tool: any             # opencode | any
 source: idea.md §N / user request / bug report
 ---
 

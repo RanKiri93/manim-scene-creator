@@ -1,23 +1,18 @@
 ---
 description: UX and consistency reviewer for the editor UI (panels, timeline, canvas interactions). Checks reuse of shared components, Hebrew/RTL handling, keyboard and undo behaviour, Tailwind conventions, and layering violations. Use after editor-dev work that adds or changes UI. Read-only.
 mode: subagent
-model: openai/gpt-5.5
-reasoningEffort: high
-temperature: 0.1
+model: "claude-agent/opus#high"
 color: "#14b8a6"
 steps: 20
-permission:
-  edit:
-    "*": deny
-    "docs/handoffs/*.md": allow
-  bash:
-    "*": deny
-    "git status*": allow
-    "git diff*": allow
-    "rg *": allow
-    "npm run lint*": allow
-  task:
-    "*": deny
+permissions:
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: shell, resource: "*", effect: deny }
+  - { action: shell, resource: "git status *", effect: allow }
+  - { action: shell, resource: "git diff *", effect: allow }
+  - { action: shell, resource: "rg *", effect: allow }
+  - { action: shell, resource: "npm run lint*", effect: allow }
+  - { action: subagent, resource: "*", effect: deny }
 ---
 You are the UI reviewer for Manim Timeline's editor (React 19, Tailwind v4, Konva, floating
 panels). You review diffs; you do not change them.

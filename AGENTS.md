@@ -1,6 +1,6 @@
 # Manim Timeline — agent brief
 
-Read by OpenCode and Cursor at session start. Keep this file short; long procedures live in
+Read by OpenCode at session start. Keep this file short; long procedures live in
 `.agents/skills/*/SKILL.md` and are loaded on demand.
 
 ## What this repo is
@@ -83,6 +83,15 @@ roles is a file `docs/handoffs/<yyyy-mm-dd>-<slug>.md` created from
 one. The file's frontmatter (`status`, `owner_role`, `next_tool`) is the only place task
 status lives. Handoff files are committed.
 
-Roles are defined per tool in `.opencode/agents/` and `.cursor/agents/`. OpenCode uses
-`orchestrator` as its project default; Cursor exposes the matching agent for selection. Their prompts
-are short on purpose; the domain knowledge they need is in `.agents/skills/`.
+Roles are defined in `.opencode/agents/`. The primary (default) agent is `orchestrator`; it may
+edit only handoff files and runs read-only Git/`rg` checks. Specialists run as its subagents:
+`architect` (plans), the repo implementers `editor-dev`, `codegen-dev`, `server-dev`,
+`copilot-dev` (the four `owner_role` values), `verifier`, `manim-reviewer`, `ui-reviewer`,
+`docs-keeper`, and the built-in `explore` for searches. Their prompts are short on purpose; the
+domain knowledge they need is in `.agents/skills/`. The workflow rule is
+`.cursor/rules/agent-workflow.mdc`.
+
+Scene authoring is separate from repo implementation: training/demo scenes for a user-selected
+proof go to `scene-author`, which works only outside the repository (temp folder and review page),
+gets no handoff and is never an `owner_role`. Its procedure is skill `proof-scene-workflow`
+(`.agents/skills/proof-scene-workflow/SKILL.md`).

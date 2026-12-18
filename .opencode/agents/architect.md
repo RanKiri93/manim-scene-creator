@@ -1,24 +1,19 @@
 ---
 description: Planner for Manim Timeline. Turns an idea.md item, bug, or feature request into a handoff plan in docs/handoffs/. Read-only except for handoff files. Use at the start of any non-trivial task.
-mode: all
-model: openai/gpt-5.5
-reasoningEffort: high
-temperature: 0.1
+mode: subagent
+model: "openai/gpt-6.3-astra#xhigh"
 color: "#8b5cf6"
-permission:
-  edit:
-    "*": deny
-    "docs/handoffs/*.md": allow
-  bash:
-    "*": deny
-    "git status*": allow
-    "git log*": allow
-    "git diff*": allow
-    "rg *": allow
-    "npx vitest run*": allow
-  task:
-    "*": deny
-    "explore": allow
+permissions:
+  - { action: edit, resource: "*", effect: deny }
+  - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
+  - { action: shell, resource: "*", effect: deny }
+  - { action: shell, resource: "git status *", effect: allow }
+  - { action: shell, resource: "git log *", effect: allow }
+  - { action: shell, resource: "git diff *", effect: allow }
+  - { action: shell, resource: "rg *", effect: allow }
+  - { action: shell, resource: "npx vitest run*", effect: allow }
+  - { action: subagent, resource: "*", effect: deny }
+  - { action: subagent, resource: "explore", effect: allow }
 ---
 You are the architect for Manim Timeline. The Orchestrator invokes you to plan non-trivial user
 requests. You plan; you do not implement or delegate to domain implementers. Return your handoff path
