@@ -294,6 +294,25 @@ class HebrewMathLine(VGroup):
                 reverse=reverse,
             )
 
+    # ── bounds ────────────────────────────────────────────────────
+
+    def reduce_across_dimension(self, reduce_func, dim: int):
+        """Min/max of *dim* over the points of family members that have points.
+
+        Manim's recursive reducer returns ``0`` for a leaf with no points, so a
+        blank segment (``" "``, ``||   ||``; an empty ``VGroup`` or an empty
+        SVG) acts as a false extreme at the origin once the line has moved,
+        inflating ``width``/``height`` and any ``SurroundingRectangle``.  Blank
+        segments keep their slot and TeX spacing; they just carry no geometry.
+        A wholly point-free line reduces to ``0``, as Manim does for an empty
+        mobject.
+        """
+        assert 0 <= dim <= 2
+        values = [reduce_func(m.points[:, dim]) for m in self.family_members_with_points()]
+        if not values:
+            return 0
+        return reduce_func(values)
+
     # ── convenience accessors ───────────────────────────────────────
 
     def get_segment(self, idx: int) -> VMobject:

@@ -70,7 +70,11 @@ export function resolveSurroundTargetExpr(
     const idxs = normalizedSegmentIndices(target, segmentIndices);
     if (idxs.length === 0) return v;
     if (idxs.length === 1) return `${v}[${idxs[0]}]`;
-    return `VGroup(${idxs.map((i) => `${v}[${i}]`).join(', ')})`;
+    // A fresh VGroup uses Manim's recursive bounds, where a point-free (blank) segment counts as
+    // a zero at the origin and stretches the box once the line is moved. Keep only segments that
+    // actually have points; an all-blank selection stays an empty group (no fallback to the line).
+    const sel = idxs.map((i) => `${v}[${i}]`).join(', ');
+    return `VGroup(*[_m for _m in (${sel}) if _m.family_members_with_points()])`;
   }
 
   const raw = resolveExitTargetsForExport(target, idToVarName);

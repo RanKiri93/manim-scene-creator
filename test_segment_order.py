@@ -157,3 +157,125 @@ def test_auto_falls_back_when_the_source_sets_its_own_colour():
     auto = HebrewMathLine(raw, hebrew_font="Alef")
     phantom = HebrewMathLine(raw, hebrew_font="Alef", compile_mode="phantom")
     assert _geometry(auto) == _geometry(phantom)
+
+
+# ── blank (inkless) segments must not enlarge the line's bounds ───────
+
+import numpy as np
+import pytest
+
+_TOL = 1e-6
+_BLANK_SOURCES = {
+    "export_parts": ("$a$", " ", "$b$"),
+    "raw_hebrew": ("א||   ||ב",),
+}
+
+
+def _blank_line(source: str, mode: str = "auto") -> HebrewMathLine:
+    return HebrewMathLine(*_BLANK_SOURCES[source], hebrew_font="Alef", compile_mode=mode)
+
+
+def _ink_bounds(mobs) -> tuple[np.ndarray, np.ndarray]:
+    """Min/max over every path point of the given mobjects (the reference geometry)."""
+    pts = np.vstack([p.points for m in mobs for p in m.family_members_with_points()])
+    return pts.min(axis=0), pts.max(axis=0)
+
+
+def _assert_box_matches_ink(line: HebrewMathLine, ink_mobs) -> None:
+    lo, hi = _ink_bounds(ink_mobs)
+    assert line.width == pytest.approx(hi[0] - lo[0], abs=_TOL)
+    assert line.height == pytest.approx(hi[1] - lo[1], abs=_TOL)
+    assert np.allclose(line.get_center()[:2], ((lo + hi) / 2)[:2], atol=_TOL)
+
+
+@pytest.mark.parametrize("mode", ["single", "phantom"])
+@pytest.mark.parametrize("source", list(_BLANK_SOURCES))
+def test_blank_segment_bounds_follow_points(source, mode):
+    from manim import DL, UR, YELLOW, VGroup, WHITE as W
+
+    line = _blank_line(source, mode)
+    assert len(line.submobjects) == 3
+    assert not line[1].family_members_with_points()
+    line[2].set_color(YELLOW)
+
+    def fills(seg):
+        return {p.get_fill_color().to_hex().lower() for p in seg.family_members_with_points()}
+
+    assert fills(line[2]) == {YELLOW.to_hex().lower()}
+    assert fills(line[0]) == {W.to_hex().lower()}
+
+    ink = (line[0], line[2])
+    _assert_box_matches_ink(line, ink)  # at the origin
+    base_w, base_h = VGroup(*ink).width, VGroup(*ink).height
+    assert base_w > 0 and base_h > 0
+
+    for shift in (4.5 * UR, 5 * DL):  # ink wholly on one side of zero, both quadrants
+        line.shift(shift)
+        _assert_box_matches_ink(line, ink)
+        assert line.width == pytest.approx(base_w, abs=_TOL)
+        assert line.height == pytest.approx(base_h, abs=_TOL)
+        line.shift(-shift)
+
+    # Pin-style: scale about a noncentral point, then shift.
+    line.scale(0.6, about_point=np.array([-3.0, 2.0, 0.0]))
+    line.shift(np.array([5.0, 1.5, 0.0]))
+    _assert_box_matches_ink(line, ink)
+    assert line.width == pytest.approx(0.6 * base_w, abs=_TOL)
+    assert line.height == pytest.approx(0.6 * base_h, abs=_TOL)
+
+
+def test_blank_segment_bounds_control_and_empty():
+    from manim import UR
+
+    control = HebrewMathLine("$a$", "$b$", hebrew_font="Alef")
+    w, h = control.width, control.height
+    control.shift(4.5 * UR)
+    assert control.width == pytest.approx(w, abs=_TOL)
+    assert control.height == pytest.approx(h, abs=_TOL)
+    _assert_box_matches_ink(control, control.submobjects)
+
+    # A wholly point-free family has finite zero dimensions.
+    blank = HebrewMathLine(" ", hebrew_font="Alef", compile_mode="phantom")
+    assert not blank.family_members_with_points()
+    blank.shift(3 * UR)
+    for v in (blank.width, blank.height, *blank.get_center()):
+        assert np.isfinite(v)
+    assert blank.width == 0 and blank.height == 0
+
+
+def test_blank_segment_keeps_math_gap():
+    spaced = HebrewMathLine("$a$", " ", "$b$", hebrew_font="Alef")
+    tight = HebrewMathLine("$a$", "$b$", hebrew_font="Alef")
+    assert [s.is_math for s in spaced.segments] == [True, False, True]
+    assert [bool(m.family_members_with_points()) for m in spaced.submobjects] == [True, False, True]
+
+    def gap(a, b):  # horizontal gap between two glyph boxes, whichever side each is on
+        return max(a.get_left()[0] - b.get_right()[0], b.get_left()[0] - a.get_right()[0])
+
+    assert gap(spaced[0], spaced[2]) > gap(tight[0], tight[1]) + 0.05
+
+
+def test_blank_segment_surround_after_placement():
+    from manim import DOWN, RIGHT, UP, SurroundingRectangle, VGroup, Dot
+
+    buff = 0.12
+    first = HebrewMathLine("$a$", " ", "$b$", hebrew_font="Alef")  # default compile mode
+    first.shift(4.5 * RIGHT + 2 * UP)
+    box = SurroundingRectangle(first, buff=buff)
+    ink = VGroup(first[0], first[2])
+    assert box.width == pytest.approx(ink.width + 2 * buff, abs=_TOL)
+    assert box.height == pytest.approx(ink.height + 2 * buff, abs=_TOL)
+    assert np.allclose(box.get_center(), ink.get_center(), atol=_TOL)
+
+    second = HebrewMathLine("א||   ||ב", hebrew_font="Alef")
+    second.next_to(first, DOWN, buff=0.3)
+    pair = VGroup(first, second)
+    pair_box = SurroundingRectangle(pair, buff=buff)
+    pair_ink = VGroup(first[0], first[2], second[0], second[2])
+    assert pair_box.width == pytest.approx(pair_ink.width + 2 * buff, abs=_TOL)
+    assert pair_box.height == pytest.approx(pair_ink.height + 2 * buff, abs=_TOL)
+    assert np.allclose(pair_box.get_center(), pair_ink.get_center(), atol=_TOL)
+
+    label = Dot(radius=0.05).next_to(pair_box, DOWN, buff=0.2)
+    assert pair_box.get_bottom()[1] - label.get_top()[1] == pytest.approx(0.2, abs=_TOL)
+    assert pair_ink.get_bottom()[1] - buff - label.get_top()[1] == pytest.approx(0.2, abs=_TOL)

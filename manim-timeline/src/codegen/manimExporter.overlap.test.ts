@@ -754,6 +754,72 @@ describe('exportManimCode concurrent overlap (composable leaves)', () => {
     expect(code).toContain('SurroundingRectangle(');
   });
 
+  it('surrounding rect on selected segments skips point-free (blank) segments', () => {
+    const defaults = defaultSceneDefaults();
+    const line = createTextLine(defaults, 0);
+    line.duration = 2;
+    line.raw = '$a$ $b$';
+    line.segments = [
+      { text: 'a', isMath: true, color: '#ffffff', bold: false, italic: false, animSec: 0.75 },
+      { text: ' ', isMath: false, color: '#ffffff', bold: false, italic: false, animSec: 0.5, waitAfterSec: 0.25 },
+      { text: 'b', isMath: true, color: '#ffff00', bold: false, italic: false, animSec: 0.75 },
+    ];
+    const sr = createSurroundingRect([line.id], 3);
+    sr.segmentIndices = [2, 1, 2];
+
+    const code = exportManimCode([line, sr], { fullFile: false, defaults, audioItems: [] });
+
+    const sel = 'VGroup(*[_m for _m in (line_1[1], line_1[2]) if _m.family_members_with_points()])';
+    // Selection: original indices 1 and 2 once each (deduped, sorted), never 0.
+    expect(code).toContain(`= ${sel}\n`);
+    expect(code).not.toMatch(/line_1\[0\][^\n]*family_members_with_points/);
+    expect(code).not.toContain('VGroup(line_1[1], line_1[2])');
+    expect(code).toMatch(new RegExp(`SurroundingRectangle\\(\\w+_tgt, buff=`));
+    // Constructor keeps all three parts, so indices stay put.
+    expect(code).toContain('HebrewMathLine(\n        "$a$",\n        " ",\n        "$b$",\n        font_size=');
+    expect(code).toContain('line_1[2].set_color(');
+    expect(code.match(/Write\(line_1\[[012]\], run_time=/g)).toHaveLength(3);
+    // Timing by hand: 0.75 + 0.5 + wait 0.25 + 0.75 = 2.25; rectangle at t=3.
+    expect(code).toContain('Write(line_1[0], run_time=0.750000)');
+    expect(code).toContain('Write(line_1[1], run_time=0.500000)');
+    expect(code).toContain('Wait(0.2500)');
+    expect(code).toContain('Write(line_1[2], run_time=0.750000), run_time=2.250000))');
+    expect(code).toContain('_wait_to(self, 3.0000)');
+  });
+
+  it('surrounding rect segment selection: none -> line, single -> line[i], all blank -> no fallback', () => {
+    const defaults = defaultSceneDefaults();
+    const mk = (idxs: number[] | null, raw: string, segs: { text: string; isMath: boolean }[]) => {
+      const line = createTextLine(defaults, 0);
+      line.duration = 2;
+      line.raw = raw;
+      line.segments = segs.map((s) => ({ ...s, color: '#ffffff', bold: false, italic: false }));
+      const sr = createSurroundingRect([line.id], 3);
+      sr.segmentIndices = idxs as number[];
+      return exportManimCode([line, sr], { fullFile: false, defaults, audioItems: [] });
+    };
+    const ab = [
+      { text: 'a', isMath: true },
+      { text: ' ', isMath: false },
+      { text: 'b', isMath: true },
+    ];
+    expect(mk([], '$a$ $b$', ab)).toMatch(/_tgt = line_1\n/);
+    expect(mk([2], '$a$ $b$', ab)).toMatch(/_tgt = line_1\[2\]\n/);
+    // Two blank pieces selected: the filtered group stays empty, never widened to the line.
+    const blanks = [
+      { text: 'a', isMath: true },
+      { text: ' ', isMath: false },
+      { text: ' ', isMath: false },
+      { text: 'b', isMath: true },
+    ];
+    const code = mk([1, 2], '$a$ || $b$', blanks);
+    expect(code).toContain(
+      '_tgt = VGroup(*[_m for _m in (line_1[1], line_1[2]) if _m.family_members_with_points()])\n',
+    );
+    expect(code).not.toMatch(/_tgt = line_1\n/);
+    expect(code).not.toMatch(/_tgt = VGroup\([^\n]*line_1\[[03]\]/);
+  });
+
   it('surrounding rect around two shapes uses VGroup of both vars', () => {
     const defaults = defaultSceneDefaults();
     const a = createShape(0);
