@@ -1,6 +1,22 @@
 /**
  * Worked patterns for multi-part requests, appended to the system prompt. Each recipe names the
  * pieces and the timing, using only fields the validator accepts.
+ *
+ * Provenance of R25 (kept here, out of the prompt):
+ * - Four corrections the user gave before the proof-scene rounds: ⟸ for a Hebrew implication,
+ *   complete sentences with an explicit subject, breaking wide lines, a heading before the result.
+ * - Confirmed in proof-scene round 1 (docs/handoffs/2026-12-18-copilot-proof-scenes.md): beats
+ *   B1 statement → pinned grey summary, B2 key idea in a yellow box and morph only for the
+ *   rearrangement, B3 assumption / substitution / stacked chain with justifications, B4 reason,
+ *   heading, boxed result, blink and 2 s hold; D1 subscripted fixed value, D2 same-y explicit
+ *   pairs, D3 right-aligned grey tag column 0.55 left of the chain, D4 one colour per key symbol,
+ *   D5 flagged explanatory additions, D6 two-line summary with quantifiers, D7 pacing.
+ * - House defaults from the dimension-theorem scene and the proof-scene workflow skill: frames
+ *   leftward, sizes 44 / 34 / 30 / 24, cyan maths, x ≈ −4.35 summary column, 0.3 margin.
+ * - Technical safeguards (export / parser, not taste): one top-level \en{…} per split formula,
+ *   closed $…$, no \left( / \right) split across segments, transforms only from finished, still
+ *   visible lines, finish the box before panning.
+ * Round 1 sets defaults, not a template: beat count, symbols and colours come from the proof.
  */
 export const RECIPES_SECTION = `RECIPES (patterns for multi-part requests; adapt ids, labels, colours and times)
 
@@ -119,6 +135,15 @@ R18. Secant turning into the tangent ("the secant through P and Q, then slide Q 
    1. Two dots P and Q attached to the same plot, then shape line with endpoints { start: { kind: "graphDot", dotId: P }, end: { kind: "graphDot", dotId: Q }, extend: 1.5 } so the line runs past both points.
    2. graphFollow on Q to targetX = P's x + h with a small h (0.05–0.1 of the x range), never exactly P's x: two equal points give no line.
    3. For the finish: a tangent connector at P (R17) appearing when Q arrives, and the secant fades out (exit_animation) or turns the tangent's colour.
+
+R25. Build a scene from a whole proof ("make a scene from this proof", "תבנה סצנה מההוכחה"). Defaults, not a template: adapt the beats, symbols and colours to the proof.
+   1. Beats: keep the supplied argument, its steps and notation; never change the mathematics. Order: statement → key idea (if there is one) → setup / substitution and worked steps → conclusion; group or split steps so each beat fits a frame. The statement uses the current frame; each later beat gets the next frame to the LEFT (FRAME add, direction "left", fromFrameId = the previous beat's frame; reuse a frame already in that cell). Give each drawable its beat's frameId, pan with camera_move targetMode "frame" to that frame, and add a TIMELINE marker at each beat's first content (not at the camera move before it).
+   2. Statement: a title (fontSize about 44) and the full claim on the first frame. Before the first pan, fade the long statement out and condense it to two pinned lines (pinnedToScreen: true, fontSize 24–26) on the left: "\\textbf{טענה:} <hypothesis>", then "$\\Longleftarrow$ <conclusion>" with its quantifiers written out. One grey surroundingRect (color "#9aa4b2", buff 0.22) with both lines in targetIds. Place them with posSteps in their frame (to_edge LEFT, buff 0.3; their centres land near x = −4.35 in 16:9, scale with cameraFrame otherwise). The proof goes on the right, Hebrew right-aligned (to_edge RIGHT, buff 0.3). Sizes: headings 34, body 30, notes 24. Finish the summary and its box before the first camera move.
+   3. A summary line may morph from a claim line (animStyle "transform", mode "whole") only while that line is still on screen and finished writing (R14); fade out only the statement lines it does not use. Otherwise write the summary anew after the fade.
+   4. Explaining: complete sentences with an explicit subject, wide lines broken in two (R9). A fixed value keeps one subscripted name (such as $x_0$) everywhere, distinct from the bound variable. You may add a line that is not in the proof when it makes a step in words visible; name the added lines in the reply. State the key idea in one sentence and box the identity it gives in yellow (surroundingRect color "#F7D96F"). Morph algebra (R14) only when the rearrangement is the point: same y, explicit 0-based pairs from source to target segments, then box the final form.
+   5. Worked chain: the assumption as a sentence, then the substitution, then equalities stacked below each other (R9, not a morph) that all stay on screen. Each justification is its own short grey line (color "#94a3b8", fontSize 22–24) starting with its row and centred on the row's height. Give the rows fixed heights (posSteps ending in set_y) and line the tags' RIGHT edges up in one column about 0.55 left of the leftmost ink of the whole chain: posSteps [{ "kind": "next_to", "refKind": "line", "refId": <the widest row>, "dir": "LEFT", "buff": 0.55 }, { "kind": "set_y", "y": <its own row's y> }]. Keep the column clear of the summary box and the 0.3 margin.
+   6. Hebrew and colour: a Hebrew implication is "$\\Longleftarrow$" (premise first, never a reversed arrow). Ordinary maths is cyan ("#00FFFF"); give each recurring key symbol its own math segment and one distinct non-cyan colour everywhere it appears (R10; colour by UPDATE raw + segments after the CREATE, rule 5b). In a Hebrew line wrap each multi-segment formula in one top-level \\en{…}; do not wrap independent pieces (the arrow and the conclusion) together. Formula-only lines may use baseDir "ltr". Close every $; never split a \\left( … \\right) pair across segments: keep it in one segment or use \\big( / \\big).
+   7. Pace without narration: about 15 visible characters per second, at least 0.8 s per line, 0.1 s gaps, first pan 1.2 s, later pans 0.9 s. Finish: the reason in words, a heading such as "התוצאה היא", then the result boxed in yellow; blink the pinned summary, then hold 2 s with a camera_move that stays on the last frame (same targetFrameId) instead of another beat.
 `;
 
 /** Tool-loop only: how to check a visual result before finishing. */
@@ -140,4 +165,5 @@ export const LOOP_RECIPE = `R7. Before finishing anything visual: inspect_scene 
    - R17: inspect at a few times during the motion: the tangent's slope matches f'(x) at the dot's graph x and changes as the dot moves.
    - R18: at the end Q's graph x is close to, not equal to, P's; the secant's ends lie beyond both dots.
    - R11: inspect at the beat time: the dot (world) is inside camera; after the return the camera width is the full cameraFrame.width again; camera clips show their endsAt.
+   - R25: inspect the relevant ids just after each write, camera move and the last blink (not mid-write): beats go left in order with a marker at each; the summary lines show pinned and stay inCamera inside their box after every pan; formula segments are in the intended order and colours; the tags' right edges (centre x + width / 2) agree and sit left of the chain with no textOverlaps. snapshot_preview when available, then check_export; sizes of unmeasured lines are placeholders, so do not claim the layout fits.
 `;

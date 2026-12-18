@@ -1,11 +1,11 @@
-import { GRAPH_AREA_PROPERTIES, GRAPH_DOT_SCHEMA, GRAPH_FIELD_PROPERTIES, GRAPH_FOLLOW_ROW_PROPERTIES, MATRIX_CELLS_SCHEMA, MATRIX_PROPERTIES, MATRIX_STEP_SCHEMA, SHAPE_ANGLE_SCHEMA, SHAPE_ENDPOINTS_SCHEMA, SHAPE_PROPERTIES, STYLE_NOTE_SCHEMA, TEXT_ANIM_PROPERTIES, TIMELINE_EDIT_SCHEMA, AUDIO_EDIT_SCHEMA, FRAME_EDIT_SCHEMA } from './schemaFragments';
+import { FRAME_ID_SCHEMA, GRAPH_AREA_PROPERTIES, GRAPH_DOT_SCHEMA, GRAPH_FIELD_PROPERTIES, GRAPH_FOLLOW_ROW_PROPERTIES, LAYOUT_PROPERTIES, MATRIX_CELLS_SCHEMA, MATRIX_PROPERTIES, MATRIX_STEP_SCHEMA, SHAPE_ANGLE_SCHEMA, SHAPE_ENDPOINTS_SCHEMA, SHAPE_PROPERTIES, STYLE_NOTE_SCHEMA, SURROUNDING_RECT_PROPERTIES, TEXT_ANIM_PROPERTIES, TEXT_LINE_PROPERTIES, TIMELINE_EDIT_SCHEMA, AUDIO_EDIT_SCHEMA, FRAME_EDIT_SCHEMA } from './schemaFragments';
 import type {
   ItemId,
   SceneDefaults,
   SceneItem,
   VideoFormat,
 } from '@/types/scene';
-import type { TimelineEdit } from '@/lib/timelineSurgery';
+import type { AgentTimelineEdit } from './timelineEdits';
 import type { AgentAudioEdit } from './audioEdits';
 import type { AgentFrameEdit } from './frameEdits';
 
@@ -110,8 +110,8 @@ export type AgentAction =
   | { action: 'CREATE'; item: SceneItem }
   | { action: 'UPDATE'; itemId: ItemId; updates: Partial<SceneItem> }
   | { action: 'DELETE'; itemId: ItemId }
-  /** Insert empty time, remove an empty range, or scale a range (moves clips and narration). */
-  | { action: 'TIMELINE'; edit: TimelineEdit }
+  /** Insert empty time, remove an empty range, scale a range (moves clips and narration), or add a marker. */
+  | { action: 'TIMELINE'; edit: AgentTimelineEdit }
   /** Narration edit: cut a range, set a clip's gain, or anchor a clip to a spoken word. */
   | { action: 'AUDIO'; edit: AgentAudioEdit }
   /** Add a camera-grid frame (at a cell, or next to another frame) or rename one. */
@@ -230,6 +230,10 @@ export const AGENT_CHAT_RESPONSE_JSON_SCHEMA = {
                   baseDir: { type: 'string', enum: ['rtl', 'ltr'], description: "textLine: 'ltr' for an English-base line (plain text is English, Hebrew is marked \\he{...}). Omit for the default right-to-left Hebrew line (English is marked \\en{...})." },
                   englishFont: { type: 'string', description: "textLine: font for English text. Omit to use the Hebrew font; 'Latin Modern Roman' = LaTeX default." },
                   startTime: { type: 'number' }, duration: { type: 'number' },
+                  frameId: FRAME_ID_SCHEMA,
+                  ...LAYOUT_PROPERTIES,
+                  ...TEXT_LINE_PROPERTIES,
+                  ...SURROUNDING_RECT_PROPERTIES,
                   dot: GRAPH_DOT_SCHEMA,
                   endpoints: SHAPE_ENDPOINTS_SCHEMA,
                   angle: SHAPE_ANGLE_SCHEMA,
@@ -265,6 +269,10 @@ export const AGENT_CHAT_RESPONSE_JSON_SCHEMA = {
                   englishFont: { type: 'string', description: "textLine: font for English text. Omit to use the Hebrew font; 'Latin Modern Roman' = LaTeX default." },
                   startTime: { type: 'number', description: 'camera_move UPDATE: finite start time in seconds.' },
                   duration: { type: 'number', description: 'camera_move UPDATE: duration at least 0.05 seconds.' },
+                  frameId: FRAME_ID_SCHEMA,
+                  ...LAYOUT_PROPERTIES,
+                  ...TEXT_LINE_PROPERTIES,
+                  ...SURROUNDING_RECT_PROPERTIES,
                   dot: GRAPH_DOT_SCHEMA,
                   endpoints: SHAPE_ENDPOINTS_SCHEMA,
                   angle: SHAPE_ANGLE_SCHEMA,

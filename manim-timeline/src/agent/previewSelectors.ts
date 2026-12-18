@@ -6,6 +6,7 @@ import { framesAfterActions } from './frameEdits';
 import { useAgentStore } from './useAgentStore';
 import type { AgentAction } from './types';
 import { applyTimelineEdit } from '@/lib/timelineSurgery';
+import { isMarkerEdit } from './timelineEdits';
 
 export type PreviewOp = 'create' | 'update' | 'delete';
 
@@ -88,6 +89,8 @@ export function buildPreviewState(
       } as SceneItem);
       if (!ops.has(a.itemId)) ops.set(a.itemId, 'update');
     } else if (a.action === 'TIMELINE') {
+      // A marker moves no clip; it shows in the proposal list and is added on Approve.
+      if (isMarkerEdit(a.edit)) continue;
       // Clips move like the editor's time edit; audio lanes are previewed where they are.
       const before = merged;
       merged = applyTimelineEdit(merged, [], a.edit).items;

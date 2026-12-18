@@ -158,7 +158,104 @@ describe('Camera story beats (R11)', () => {
   });
 });
 
+describe('Whole proof (R25)', () => {
+  const at = (y: number, edge = 'LEFT') => [{ kind: 'to_edge', edge, buff: 0.3 }, { kind: 'set_y', y }];
+  const rect = (id: string, targetIds: string[]) => ({ action: 'CREATE', item: { id, kind: 'surroundingRect', label: id, targetIds, startTime: 1, runTime: 0.5, color: '#9aa4b2', buff: 0.22 } });
+  type Row = { t: number; center: [number, number]; size: [number, number]; pinned?: boolean; inCamera?: boolean; outside?: string[] };
+  const rowsOf = (facts: { items: { id: string; at: Row[] }[] }, id: string) => facts.items.find((it) => it.id === id)!.at;
+
+  it('reports a pinned line where the camera shows it after a pan, its box with it, and overlaps there', async () => {
+    const s = session();
+    expect(
+      s.propose([
+        { action: 'FRAME', edit: { op: 'add', id: 'b2', direction: 'left', fromFrameId: 'home' } },
+        line('pin', '\\textbf{טענה:} $n$ זוגי', { frameId: 'home', pinnedToScreen: true, posSteps: at(3) }),
+        line('free', 'שורה על הלוח', { frameId: 'home', posSteps: at(2) }),
+        rect('bx', ['pin']),
+        rect('bx2', ['pin', 'free']),
+        { action: 'CREATE', item: { id: 'cam', kind: 'camera_move', label: 'pan', startTime: 2, duration: 1, targetMode: 'frame', targetFrameId: 'b2' } },
+        line('there', 'הוכחה', { frameId: 'b2', startTime: 3, posSteps: at(3) }),
+      ]),
+    ).toMatchObject({ ok: true });
+    const widths: Record<string, number> = { pin: 3, free: 3, there: 2 };
+    const facts = await inspect(s, { itemIds: ['pin', 'free', 'there', 'bx', 'bx2'], times: [0.5, 4] }, { measureText: async (item: TextLineItem) => measured(widths[item.id]!) });
+
+    // Before the pan the pinned line sits in its frame like any other line.
+    const [before, after] = rowsOf(facts, 'pin');
+    expect(before!.center[0]).toBeCloseTo(-7.111 + 0.3 + 1.5, 2);
+    expect(before!.center[1]).toBeCloseTo(3);
+    expect(before!.pinned).toBe(true);
+    // After the pan to b2 (one frame left) it keeps the same place on screen and stays in camera.
+    expect(facts.camera[1].center[0]).toBeCloseTo(-14.222, 2);
+    expect(after!.center[0]).toBeCloseTo(before!.center[0] - 14.222, 2);
+    expect(after!.center[1]).toBeCloseTo(3);
+    expect(after!.size).toEqual(before!.size);
+    expect(after).toMatchObject({ inCamera: true });
+    // The unpinned control stays on the board and leaves the view.
+    const free = rowsOf(facts, 'free')[1]!;
+    expect(free.pinned).toBeUndefined();
+    expect(free).toMatchObject({ inCamera: false, outside: ['right'] });
+    // A box around only pinned lines follows them; one that also holds a board line does not.
+    expect(rowsOf(facts, 'bx')[1]!.pinned).toBe(true);
+    expect(rowsOf(facts, 'bx2')[1]!.pinned).toBeUndefined();
+    // Overlap is measured where the pinned line is drawn: over the new frame's line.
+    expect(facts.textOverlaps).toEqual([{ t: 4, ids: ['pin', 'there'], overlap: [2, 0.6] }]);
+  });
+
+  it('lines tags up by their right edges with unequal widths (next_to one reference, then set_y)', async () => {
+    const s = session();
+    const tag = (id: string, raw: string, y: number) => line(id, raw, { fontSize: 22, posSteps: [{ kind: 'next_to', refKind: 'line', refId: 'c1', dir: 'LEFT', buff: 0.55 }, { kind: 'set_y', y }] });
+    expect(
+      s.propose([
+        line('c1', '$n^2 = (2k)^2$', { baseDir: 'ltr', posSteps: at(1, 'RIGHT') }),
+        line('c2', '${}= 4k^2$', { baseDir: 'ltr', posSteps: at(0, 'RIGHT') }),
+        tag('k1', 'הצבה', 1),
+        tag('k2', 'פתיחת סוגריים', 0),
+      ]),
+    ).toMatchObject({ ok: true });
+    const widths: Record<string, number> = { c1: 4, c2: 2, k1: 1.5, k2: 2.5 };
+    const facts = await inspect(s, { itemIds: ['c1', 'c2', 'k1', 'k2'], times: [2] }, { measureText: async (item: TextLineItem) => measured(widths[item.id]!) });
+    const row = (id: string) => rowsOf(facts, id)[0]!;
+    const rightEdge = (id: string) => row(id).center[0] + row(id).size[0] / 2;
+    const chainLeft = Math.min(...['c1', 'c2'].map((id) => row(id).center[0] - row(id).size[0] / 2));
+    expect(row('k1').center[0]).not.toBeCloseTo(row('k2').center[0], 1);
+    expect(rightEdge('k1')).toBeCloseTo(rightEdge('k2'), 3);
+    expect(rightEdge('k1')).toBeCloseTo(chainLeft - 0.55, 3);
+    expect(row('k1').center[1]).toBeCloseTo(row('c1').center[1]);
+    expect(row('k2').center[1]).toBeCloseTo(row('c2').center[1]);
+  });
+});
+
 describe('prompt', () => {
+  const r25 = (prompt: string) => prompt.slice(prompt.indexOf('R25. Build a scene'), prompt.indexOf('R25. Build a scene') + 6000).split('\nR7.')[0]!.split('`')[0]!;
+  const count = (s: string, sub: string) => s.split(sub).length - 1;
+
+  it('teaches R25 once in both modes, its check only in the loop, without provenance', () => {
+    const single = buildSystemPrompt('');
+    const loop = buildSystemPrompt('', 'loop');
+    for (const prompt of [single, loop]) {
+      expect(count(prompt, 'R25. Build a scene from a whole proof')).toBe(1);
+      const text = r25(prompt);
+      // Literal TeX reaches the model with single backslashes.
+      for (const tex of ['"$\\Longleftarrow$', '\\textbf{טענה:}', '\\en{…}', '\\left( … \\right)', '\\big( / \\big)', '"#9aa4b2"', '"#F7D96F"', '"#94a3b8"', 'pinnedToScreen: true', 'TIMELINE marker']) {
+        expect(text).toContain(tex);
+      }
+      expect(text).not.toContain('\\\\');
+      expect(text).not.toMatch(/\bround\b|lessons|handoff|\bB[1-4]\b|\bD[1-7]\b|4\.4\.2|r_0|r₀|\.md\b|\.json\b|proof-scenes|\bProp\b/i);
+      // Existing text-line rules are unchanged.
+      expect(prompt).toContain('5b. Styling a specific word or phrase (MANDATORY WORKFLOW — never deviate)');
+      expect(prompt).toContain('If `projectDefaults.font` is empty, default to "Alef".');
+      expect(prompt).toContain('`||` is a text-only segment separator');
+      expect(prompt).toContain('The `kind: "absolute"` step (x=0, y=0) places the item at screen center. This is almost never correct.');
+      expect(prompt).toContain('Screen pins: a textLine with `pinnedToScreen: true`');
+      expect(prompt).toContain('`{ "op": "marker", "at": <s> }` only adds a timeline marker');
+    }
+    expect(single).not.toContain('   - R25:');
+    expect(count(loop, '   - R25:')).toBe(1);
+    expect(loop.slice(loop.indexOf('   - R25:')).split('\n')[0]).not.toMatch(/\bround\b|lessons|handoff|\.md\b/i);
+  });
+
+
   it('teaches the four recipes in both modes and swaps the two-step rule in the loop', () => {
     const single = buildSystemPrompt('');
     const loop = buildSystemPrompt('', 'loop');

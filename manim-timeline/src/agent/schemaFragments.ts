@@ -354,7 +354,7 @@ export const MATRIX_PROPERTIES = {
   rowSpacing: { type: 'number', description: 'matrix: row height multiplier, 1 = LaTeX default (0.5-4).' },
   colSpacing: { type: 'number', description: 'matrix: column gap multiplier, 1 = LaTeX default (0.2-8).' },
   fontSize: { type: 'number', description: 'textLine / matrix: font size (default 36).' },
-  color: { type: 'string', description: 'matrix: colour of the brackets, bar and entries without their own colour.' },
+  color: { type: 'string', description: 'matrix: colour of the brackets, bar and entries without their own colour. surroundingRect: outline colour.' },
   cellColors: {
     type: 'array',
     description: 'matrix: entries with their own colour: [{ row, col, color }].',
@@ -399,6 +399,76 @@ export const TEXT_ANIM_PROPERTIES = {
   },
 } as const;
 
+const POS_STEP_SCHEMA = {
+  type: 'object',
+  description:
+    'One layout step, applied in order in the item\'s own frame: { kind: "to_edge", edge, buff }, { kind: "next_to", refKind: "line" | "axes" | "shape", refId, dir, buff, alignedEdge? }, { kind: "shift", dx, dy }, { kind: "set_x", x }, { kind: "set_y", y }, or { kind: "absolute" } (x, y fields; almost never).',
+  properties: {
+    kind: { type: 'string', enum: ['to_edge', 'next_to', 'shift', 'set_x', 'set_y', 'absolute'] },
+    edge: { type: 'string', enum: DIRECTIONS, description: 'to_edge: which frame edge.' },
+    refKind: { type: 'string', enum: ['line', 'axes', 'shape'], description: 'next_to: what refId is (a text line, axes or shape).' },
+    refId: { type: 'string', description: 'next_to: the item placed against.' },
+    dir: { type: 'string', enum: DIRECTIONS, description: 'next_to: side of refId to place this item on.' },
+    buff: { type: 'number', description: 'to_edge / next_to: gap in scene units (0.3 for next_to, 0.5 for to_edge unless asked).' },
+    alignedEdge: { type: 'string', enum: DIRECTIONS, description: 'next_to: edge lined up with refId ("RIGHT" for Hebrew lines, "LEFT" for English); omit to centre.' },
+    dx: { type: 'number', description: 'shift: x offset.' },
+    dy: { type: 'number', description: 'shift: y offset.' },
+    x: { type: 'number', description: 'set_x: x in the item\'s frame.' },
+    y: { type: 'number', description: 'set_y: y in the item\'s frame.' },
+  },
+} as const;
+
+/** Placement shared by drawable items (CREATE and UPDATE). */
+export const LAYOUT_PROPERTIES = {
+  label: { type: 'string', description: 'Clip name shown in the editor (mandatory on CREATE, rule 6b).' },
+  posSteps: { type: 'array', description: 'Drawable items: layout steps applied in order (rule 2), relative to the item\'s frame.', items: POS_STEP_SCHEMA },
+} as const;
+
+/** Frame membership of a drawable item (text, axes, graphs, shapes). */
+export const FRAME_ID_SCHEMA = {
+  type: 'string',
+  description:
+    'Drawable kinds only (textLine, axes, graph overlays, shape, matrix): the frame the item belongs to, a frame id from the payload `frames` catalog or one a FRAME add in this response creates; omitted = the active frame. Never on exit_animation / blink_animation / target_animation / camera_move (they follow their targets).',
+} as const;
+
+/** Per-segment style on a textLine UPDATE (rule 5b): one entry per parsed segment of `raw`. */
+const TEXT_SEGMENT_STYLE_SCHEMA = {
+  type: 'object',
+  properties: {
+    color: { type: 'string', description: 'CSS hex for this segment.' },
+    bold: { type: 'boolean' },
+    italic: { type: 'boolean' },
+  },
+} as const;
+
+/** textLine source and screen pin (CREATE and UPDATE). */
+export const TEXT_LINE_PROPERTIES = {
+  raw: {
+    type: 'string',
+    description: 'textLine: the full LaTeX source (Hebrew written directly, math in $...$, || splits text segments, \\en{...} around English or a split formula in a Hebrew line).',
+  },
+  font: { type: 'string', description: 'textLine: copy projectDefaults.font (fallback "Alef").' },
+  pinnedToScreen: {
+    type: 'boolean',
+    description:
+      'textLine: true pins the line to the screen: it stays where it sits when the camera views its own frame, however the camera moves or zooms later (a statement kept beside the proof). On UPDATE, false unpins it. A surroundingRect whose targets are all pinned follows them.',
+  },
+  segments: {
+    type: 'array',
+    description:
+      'textLine UPDATE only: styles by parsed segment index of `raw` (send `raw` too, rule 5b); [] or omitted on CREATE.',
+    items: TEXT_SEGMENT_STYLE_SCHEMA,
+  },
+} as const;
+
+/** surroundingRect: what it surrounds and how it is drawn. */
+export const SURROUNDING_RECT_PROPERTIES = {
+  targetIds: { type: 'array', description: 'surroundingRect: ids of the items it surrounds (one rectangle around all of them).', items: { type: 'string' } },
+  segmentIndices: { type: 'array', description: 'surroundingRect on one textLine: segment indices to box; blink rows use their own.', items: { type: 'integer' } },
+  buff: { type: 'number', description: 'surroundingRect: gap between the targets and the outline (scene units).' },
+  runTime: { type: 'number', description: 'surroundingRect: how long drawing it takes (seconds); it stays until an exit_animation.' },
+} as const;
+
 /** `AUDIO` action: a narration edit (see agent/audioEdits.ts). */
 export const AUDIO_EDIT_SCHEMA = {
   type: 'object',
@@ -435,9 +505,9 @@ export const FRAME_EDIT_SCHEMA = {
 /** Gemini's flat action has one `edit` object for TIMELINE, AUDIO and FRAME alike. */
 export const ANY_EDIT_SCHEMA = {
   type: 'object',
-  description: `${'TIMELINE action: insert / remove / scale (time edits). '}AUDIO action: cut / gain / anchor (narration edits). FRAME action: add (a new frame by direction from another frame, or at col/row) / rename (camera-grid frames).`,
+  description: `${'TIMELINE action: insert / remove / scale (time edits) or marker (adds a timeline marker at `at`, moves nothing). '}AUDIO action: cut / gain / anchor (narration edits). FRAME action: add (a new frame by direction from another frame, or at col/row) / rename (camera-grid frames).`,
   properties: {
-    op: { type: 'string', enum: ['insert', 'remove', 'scale', 'cut', 'gain', 'anchor', 'add', 'rename'] },
+    op: { type: 'string', enum: ['insert', 'remove', 'scale', 'marker', 'cut', 'gain', 'anchor', 'add', 'rename'] },
     id: { type: 'string', description: 'FRAME add: the new frame id.' },
     label: { type: 'string', description: 'FRAME add: optional name. FRAME rename: the new name.' },
     direction: { type: 'string', enum: ['left', 'right', 'up', 'down'], description: 'FRAME add: where the new frame goes relative to `fromFrameId`.' },
@@ -445,7 +515,7 @@ export const ANY_EDIT_SCHEMA = {
     col: { type: 'integer', description: 'FRAME add without direction: grid column.' },
     row: { type: 'integer', description: 'FRAME add without direction: grid row (row + 1 is below).' },
     frameId: { type: 'string', description: 'FRAME rename: the frame to rename.' },
-    at: { type: 'number', description: 'TIMELINE insert: scene time. AUDIO anchor: scene start of the word.' },
+    at: { type: 'number', description: 'TIMELINE insert: scene time. TIMELINE marker: marker time (s, ≥ 0). AUDIO anchor: scene start of the word.' },
     seconds: { type: 'number', description: 'TIMELINE insert: how much empty time to add.' },
     from: { type: 'number', description: 'TIMELINE remove / scale, AUDIO cut: range start (s).' },
     to: { type: 'number', description: 'TIMELINE remove / scale, AUDIO cut: range end (s).' },
@@ -460,10 +530,10 @@ export const ANY_EDIT_SCHEMA = {
 export const TIMELINE_EDIT_SCHEMA = {
   type: 'object',
   description:
-    'TIMELINE action: op "insert" adds `seconds` of empty time at `at`; "remove" closes the empty range from `from` to `to`; "scale" stretches (factor > 1, slower) or squeezes (factor < 1) the clips starting in [from, to). Later clips and narration move along. Blocked when a clip crosses the point or an edge, or (scale) when narration plays inside the range.',
+    'TIMELINE action: op "insert" adds `seconds` of empty time at `at`; "remove" closes the empty range from `from` to `to`; "scale" stretches (factor > 1, slower) or squeezes (factor < 1) the clips starting in [from, to). Later clips and narration move along. Blocked when a clip crosses the point or an edge, or (scale) when narration plays inside the range. op "marker" only adds a timeline marker at `at` (no clip moves; one within 0.05 s of an existing marker is skipped).',
   properties: {
-    op: { type: 'string', enum: ['insert', 'remove', 'scale'] },
-    at: { type: 'number', description: 'insert: scene time in seconds.' },
+    op: { type: 'string', enum: ['insert', 'remove', 'scale', 'marker'] },
+    at: { type: 'number', description: 'insert: scene time in seconds. marker: the marker time (s, ≥ 0).' },
     seconds: { type: 'number', description: 'insert: how much empty time to add.' },
     from: { type: 'number', description: 'remove / scale: range start (s).' },
     to: { type: 'number', description: 'remove / scale: range end (s).' },

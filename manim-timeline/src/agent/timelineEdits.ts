@@ -6,15 +6,37 @@ import type { AgentAction } from './types';
 /*
  * Copilot `TIMELINE` actions: insert empty time, remove an empty range, or scale a range. They run
  * the editor's own planners (`lib/timelineSurgery.ts`), so the same edits are allowed and blocked.
+ * A `marker` edit only adds a timeline marker (the store's `addTimelineMarker`): it moves no clip.
  */
+
+/** Add a timeline marker at `at` seconds (add-only; a marker within 0.05 s of another is not added). */
+export interface AgentTimelineMarkerEdit {
+  op: 'marker';
+  at: number;
+}
+
+/** What a Copilot TIMELINE action may carry: a time edit or a marker. */
+export type AgentTimelineEdit = TimelineEdit | AgentTimelineMarkerEdit;
+
+export function isMarkerEdit(edit: AgentTimelineEdit): edit is AgentTimelineMarkerEdit {
+  return edit.op === 'marker';
+}
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const s2 = (n: number) => `${+n.toFixed(2)}s`;
 
 /** The edit from a TIMELINE action (`edit`, or the fields on the action itself). */
-export function normalizeTimelineEdit(raw: Record<string, unknown>, path: string, errors: string[]): TimelineEdit | null {
+export function normalizeTimelineEdit(raw: Record<string, unknown>, path: string, errors: string[]): AgentTimelineEdit | null {
   const e = raw.edit && typeof raw.edit === 'object' ? (raw.edit as Record<string, unknown>) : raw;
   switch (e.op) {
+    case 'marker': {
+      const at = num(e.at);
+      if (Number.isNaN(at) || at < 0) {
+        errors.push(`${path}: marker needs at = a scene time in seconds (a finite number ≥ 0).`);
+        return null;
+      }
+      return { op: 'marker', at };
+    }
     case 'insert': {
       const at = num(e.at);
       const seconds = num(e.seconds ?? e.duration);
@@ -44,13 +66,14 @@ export function normalizeTimelineEdit(raw: Record<string, unknown>, path: string
       return { op: 'scale', from, to, factor };
     }
     default:
-      errors.push(`${path}.edit.op must be "insert", "remove" or "scale".`);
+      errors.push(`${path}.edit.op must be "insert", "remove", "scale" or "marker".`);
       return null;
   }
 }
 
 /** One line for logs, history and the proposal list. */
-export function describeTimelineEdit(edit: TimelineEdit): string {
+export function describeTimelineEdit(edit: AgentTimelineEdit): string {
+  if (edit.op === 'marker') return `marker at ${s2(edit.at)}`;
   if (edit.op === 'insert') return `insert ${s2(edit.seconds)} at ${s2(edit.at)}`;
   if (edit.op === 'remove') return `remove ${s2(edit.from)}–${s2(edit.to)}`;
   const pct = Math.round((edit.factor - 1) * 100);
@@ -67,7 +90,7 @@ export function checkTimelineEdits(
   actions: readonly AgentAction[],
   errors: string[],
 ): void {
-  if (!actions.some((a) => a.action === 'TIMELINE' || a.action === 'AUDIO')) return;
+  if (!actions.some((a) => (a.action === 'TIMELINE' && !isMarkerEdit(a.edit)) || a.action === 'AUDIO')) return;
   let items = new Map(currentItems);
   let audio = [...audioItems];
   actions.forEach((action, i) => {
@@ -85,6 +108,8 @@ export function checkTimelineEdits(
       }
       items = result.items;
       audio = result.audioItems;
+    } else if (isMarkerEdit(action.edit)) {
+      return; // a marker moves no clip
     } else {
       const result = applyTimelineEdit(items, audio, action.edit);
       if (!result.ok) {

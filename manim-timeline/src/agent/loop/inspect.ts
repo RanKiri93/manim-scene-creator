@@ -22,6 +22,7 @@ import { areaFacts, fieldFacts } from '../graphRegions';
 import { transformFacts } from '../textTransforms';
 import { narrationWords, wordsDuring, type SpokenWord } from '../narration';
 import { isMatrixStepClip, matrixStates } from '@/lib/matrixSteps';
+import { isPinnedToScreen, screenPinMapping } from '@/lib/screenPins';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const pt = (p: { x: number; y: number }) => [r3(p.x), r3(p.y)];
@@ -54,6 +55,35 @@ function cameraRect(session: DraftSession, scene: Map<ItemId, SceneItem>, time: 
   const pose = cameraPoseAtTime(time, scene, frames, startFrameId);
   const h = (pose.width * FRAME_H) / FRAME_W;
   return { left: pose.x - pose.width / 2, right: pose.x + pose.width / 2, bottom: pose.y - h / 2, top: pose.y + h / 2 };
+}
+
+/**
+ * Where a positioned item is drawn at `time` (world centre and size). A screen-pinned item keeps
+ * its place on screen relative to its home frame, so it moves and scales with the camera, as on
+ * the canvas and in the export.
+ */
+function placedBox(
+  item: SceneItem,
+  scene: Map<ItemId, SceneItem>,
+  session: DraftSession,
+  time: number,
+): { world: { x: number; y: number }; w: number; h: number; pinned: boolean } {
+  const { startFrameId } = session.base;
+  const frames = session.frames();
+  const center = resolvePosition(item, scene);
+  const fc = frameCenterById(frames, ('frameId' in item ? item.frameId : undefined) ?? startFrameId);
+  const ta = targetAnimPreviewAccum(item.id, time, scene);
+  const box = getItemBBox(item);
+  let world = { x: center.x + fc.x + ta.dx, y: center.y + fc.y + ta.dy };
+  let w = box.w * ta.scaleMul;
+  let h = box.h * ta.scaleMul;
+  if (!startFrameId || !isPinnedToScreen(item, scene)) return { world, w, h, pinned: false };
+  // Home = the item's own frame (fc above), as on the canvas.
+  const m = screenPinMapping(fc, cameraPoseAtTime(time, scene, frames, startFrameId));
+  world = { x: m.scale * world.x + m.dx, y: m.scale * world.y + m.dy };
+  w *= m.scale;
+  h *= m.scale;
+  return { world, w, h, pinned: true };
 }
 
 function rectOf(center: { x: number; y: number }, w: number, h: number): Rect {
@@ -253,16 +283,13 @@ function itemFacts(
       row.note = 'drawn on its axes';
       return row;
     }
+    // A surrounding rectangle follows its targets: pinned when all of them are.
+    if (item.kind === 'surroundingRect' && isPinnedToScreen(item, scene)) row.pinned = true;
     if (!('posSteps' in item)) return row;
-    const center = resolvePosition(item, scene);
-    const fc = frameCenterById(frames, item.frameId ?? startFrameId);
-    const ta = targetAnimPreviewAccum(item.id, time, scene);
-    const box = getItemBBox(item);
-    const world = { x: center.x + fc.x + ta.dx, y: center.y + fc.y + ta.dy };
-    const w = box.w * ta.scaleMul;
-    const h = box.h * ta.scaleMul;
+    const { world, w, h, pinned } = placedBox(item, scene, session, time);
     row.center = pt(world);
     row.size = [r3(w), r3(h)];
+    if (pinned) row.pinned = true;
     const cam = cameraRect(session, scene, time);
     if (cam && !(item.kind === 'textLine' && !item.measure)) {
       const sides = outsideSides(rectOf(world, w, h), cam);
@@ -279,8 +306,6 @@ function itemFacts(
  * times (at most 10).
  */
 function textOverlaps(scene: Map<ItemId, SceneItem>, session: DraftSession, times: number[]) {
-  const { startFrameId } = session.base;
-  const frames = session.frames();
   const lines = [...scene.values()].filter((it): it is TextLineItem => it.kind === 'textLine' && !!it.measure);
   const morphPair = (a: string, b: string) => morphTargets(a, scene).includes(b) || morphTargets(b, scene).includes(a);
   const out: { t: number; ids: [string, string]; overlap: [number, number] }[] = [];
@@ -289,12 +314,8 @@ function textOverlaps(scene: Map<ItemId, SceneItem>, session: DraftSession, time
       .filter((line) => time >= effectiveStart(line, scene) && time < effectiveEnd(line, scene))
       .filter((line) => !isTransformSourceHiddenAt(line, time, scene, session.audio()))
       .map((line) => {
-        const center = resolvePosition(line, scene);
-        const fc = frameCenterById(frames, line.frameId ?? startFrameId);
-        const ta = targetAnimPreviewAccum(line.id, time, scene);
-        const box = getItemBBox(line);
-        const world = { x: center.x + fc.x + ta.dx, y: center.y + fc.y + ta.dy };
-        return { id: line.id, rect: rectOf(world, box.w * ta.scaleMul, box.h * ta.scaleMul) };
+        const { world, w, h } = placedBox(line, scene, session, time);
+        return { id: line.id, rect: rectOf(world, w, h) };
       });
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {

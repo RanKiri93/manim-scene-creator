@@ -13,6 +13,10 @@ import {
   SHAPE_PROPERTIES,
   TARGET_ANIMATION_MODES,
   TEXT_ANIM_PROPERTIES,
+  TEXT_LINE_PROPERTIES,
+  LAYOUT_PROPERTIES,
+  SURROUNDING_RECT_PROPERTIES,
+  FRAME_ID_SCHEMA,
   ANY_EDIT_SCHEMA,
 } from '../schemaFragments';
 import type { AgentChatMessage, AgentContextPayload } from '../types';
@@ -63,7 +67,7 @@ export const GEMINI_RESPONSE_SCHEMA = {
             type: 'string',
             enum: ['CREATE', 'UPDATE', 'DELETE', 'TIMELINE', 'AUDIO', 'FRAME'],
             description:
-              'Discriminator. MUST be one of CREATE, UPDATE, DELETE, TIMELINE (a time edit: requires `edit`), AUDIO (a narration edit: requires `edit`), FRAME (add or rename a camera-grid frame: requires `edit`).',
+              'Discriminator. MUST be one of CREATE, UPDATE, DELETE, TIMELINE (a time edit or a timeline marker: requires `edit`), AUDIO (a narration edit: requires `edit`), FRAME (add or rename a camera-grid frame: requires `edit`).',
           },
           item: {
             type: 'object',
@@ -102,11 +106,10 @@ export const GEMINI_RESPONSE_SCHEMA = {
                 description:
                   'REQUIRED when kind is "graphPlot", "graphCurve", "graphDot", "graphFunctionSeries", "graphPointSequence", "graphArea", or "graphField". Must equal an existing axes id in the scene, or the id of an axes you are CREATE-ing earlier in this same actions array. Omit for other agent-created kinds.',
               },
-              frameId: {
-                type: 'string',
-                description:
-                  'Optional frame id for drawable kinds (textLine, axes, graph overlays, shape). Must equal a frame id from the payload `frames` catalog; when omitted the active frame is used. Never set on exit_animation / blink_animation / target_animation (they follow their targets).',
-              },
+              frameId: FRAME_ID_SCHEMA,
+              ...LAYOUT_PROPERTIES,
+              ...TEXT_LINE_PROPERTIES,
+              ...SURROUNDING_RECT_PROPERTIES,
               fn: {
                 type: 'object',
                 description:
@@ -409,6 +412,10 @@ export const GEMINI_RESPONSE_SCHEMA = {
               englishFont: { type: 'string', description: "textLine: font for English text. Omit to use the Hebrew font; 'Latin Modern Roman' = LaTeX default." },
               startTime: { type: 'number', description: 'camera_move UPDATE: finite start time in seconds.' },
               duration: { type: 'number', description: 'camera_move UPDATE: transition duration, minimum 0.05 seconds.' },
+              frameId: FRAME_ID_SCHEMA,
+              ...LAYOUT_PROPERTIES,
+              ...TEXT_LINE_PROPERTIES,
+              ...SURROUNDING_RECT_PROPERTIES,
               dot: GRAPH_DOT_SCHEMA,
               endpoints: SHAPE_ENDPOINTS_SCHEMA,
               angle: SHAPE_ANGLE_SCHEMA,

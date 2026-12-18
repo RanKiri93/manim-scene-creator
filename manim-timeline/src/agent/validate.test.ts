@@ -2270,3 +2270,60 @@ describe('validateAgentResponse matrix steps', () => {
     expect(errorsOf(run([wide, step('t1', 2, { step: { op: 'transpose' } }), colour(1.5)]))).toMatch(/outside matrix "m1" \(2 × 3/);
   });
 });
+
+describe('textLine screen pins', () => {
+  const create = (extra: Record<string, unknown>) => ({
+    action: 'CREATE',
+    item: { id: 'p1', kind: 'textLine', label: 'summary', raw: 'טענה', font: 'Alef', startTime: 0, duration: 1, ...extra },
+  });
+  const pinOf = (actions: unknown[], existing: SceneItem[] = []) => {
+    const r = validateAgentResponse({ reply: 'ok', actions }, new Map(existing.map((it) => [it.id, it])));
+    if (!r.ok) throw new Error(r.errors.join(' | '));
+    const a = r.response.actions[r.response.actions.length - 1]!;
+    return a.action === 'CREATE' ? (a.item as TextLineItem).pinnedToScreen : a.action === 'UPDATE' ? a.updates : null;
+  };
+
+  it('keeps a pin on CREATE and leaves an absent or false pin off', () => {
+    expect(pinOf([create({ pinnedToScreen: true })])).toBe(true);
+    expect(pinOf([create({})])).toBeUndefined();
+    const r = validateAgentResponse({ reply: 'ok', actions: [create({ pinnedToScreen: false })] }, new Map());
+    expect(r.ok && r.response.actions[0]!.action === 'CREATE' && 'pinnedToScreen' in r.response.actions[0]!.item).toBe(false);
+  });
+
+  it('pins and unpins an existing line by UPDATE', () => {
+    const line = textLine('tl1');
+    expect(pinOf([{ action: 'UPDATE', itemId: 'tl1', updates: { pinnedToScreen: true } }], [line])).toEqual({ pinnedToScreen: true });
+    const pinned = { ...line, pinnedToScreen: true };
+    const unpin = pinOf([{ action: 'UPDATE', itemId: 'tl1', updates: { pinnedToScreen: false } }], [pinned]) as Record<string, unknown>;
+    expect('pinnedToScreen' in unpin && unpin.pinnedToScreen === undefined).toBe(true);
+  });
+
+  it('rejects a pin that is not a boolean, on CREATE and UPDATE', () => {
+    const bad = validateAgentResponse({ reply: 'ok', actions: [create({ pinnedToScreen: 'yes' })] }, new Map());
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.errors.join(' ')).toMatch(/item\.pinnedToScreen must be true or false, got "yes"/);
+    const badUpdate = validateAgentResponse({ reply: 'ok', actions: [{ action: 'UPDATE', itemId: 'tl1', updates: { pinnedToScreen: 1 } }] }, new Map([['tl1', textLine('tl1')]]));
+    expect(badUpdate.ok).toBe(false);
+    if (!badUpdate.ok) expect(badUpdate.errors.join(' ')).toMatch(/updates\.pinnedToScreen must be true or false, got 1/);
+  });
+
+  it('pins a line created and pinned in one tool-loop draft, and never on a surrounding rectangle', () => {
+    const r = validateAgentResponse(
+      {
+        reply: 'ok',
+        actions: [
+          create({}),
+          { action: 'UPDATE', itemId: 'p1', updates: { pinnedToScreen: true } },
+          { action: 'CREATE', item: { id: 'bx', kind: 'surroundingRect', label: 'box', targetIds: ['p1'], startTime: 1, runTime: 0.5, pinnedToScreen: true } },
+        ],
+      },
+      new Map(),
+      undefined,
+      { allowStyleAfterCreate: true },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.response.actions[1]).toMatchObject({ action: 'UPDATE', updates: { pinnedToScreen: true } });
+    expect('pinnedToScreen' in (r.response.actions[2] as { item: object }).item).toBe(false);
+  });
+});

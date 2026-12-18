@@ -79,7 +79,7 @@ import { DEFAULT_CAMERA_DURATION, MIN_CAMERA_DURATION, validateCameraMove } from
 import type { CameraMoveItem, SceneDefaults } from '@/types/scene';
 import { mergeTextLineUpdate, withParsedSegments } from './textDraft';
 import { checkTextTransforms, normalizeAnimStyle, normalizeTransformConfig } from './textTransforms';
-import { checkTimelineEdits, normalizeTimelineEdit } from './timelineEdits';
+import { checkTimelineEdits, isMarkerEdit, normalizeTimelineEdit } from './timelineEdits';
 import { applyTimelineEdit } from '@/lib/timelineSurgery';
 import type { AudioTrackItem } from '@/types/scene';
 import { planFrameEdits } from './frameEdits';
@@ -534,7 +534,8 @@ export function validateAgentResponse(
         if (result.ok) virtual = result.items;
         continue;
       } else {
-        virtual = applyTimelineEdit(virtual, options.audioItems ?? [], action.edit).items;
+        // A marker moves no clip.
+        if (!isMarkerEdit(action.edit)) virtual = applyTimelineEdit(virtual, options.audioItems ?? [], action.edit).items;
         continue;
       }
       if (action.action !== 'DELETE') {
@@ -627,7 +628,7 @@ const COMMON_OPTIONAL_FIELDS = [
   'scale',
 ];
 const OPTIONAL_FIELDS_BY_KIND: Partial<Record<SceneItem['kind'], readonly string[]>> = {
-  textLine: ['snapBuffer', 'baseDir', 'englishFont', 'animStyle', 'transformConfig', 'raw', 'segments', 'font', 'fontSize'],
+  textLine: ['snapBuffer', 'baseDir', 'englishFont', 'animStyle', 'transformConfig', 'raw', 'segments', 'font', 'fontSize', 'pinnedToScreen'],
   axes: [
     'axisColor', 'axisStrokeWidth', 'tickLength', 'tickColor', 'tickStrokeWidth', 'numberColor',
     'numberFontSize', 'tipShape', 'tipHeight', 'tipWidth', 'tipStrokeWidth', 'tipFillOpacity', 'tipLength',
@@ -1122,6 +1123,16 @@ function normalizeUpdates(
   if (targetKind === 'textLine') {
     if ('baseDir' in patch) next.baseDir = normalizeTextBaseDir(patch.baseDir);
     if ('englishFont' in patch) next.englishFont = normalizeEnglishFont(patch.englishFont);
+    if ('pinnedToScreen' in patch) {
+      // true pins, false / null unpins (stored as absent, like the editor's checkbox).
+      const pin = patch.pinnedToScreen;
+      if (pin === true) next.pinnedToScreen = true;
+      else if (pin === false || pin === null) next.pinnedToScreen = undefined;
+      else {
+        errors.push(`${prefix}.updates.pinnedToScreen must be true or false, got ${JSON.stringify(pin)}.`);
+        delete next.pinnedToScreen;
+      }
+    }
     if ('animStyle' in patch) next.animStyle = normalizeAnimStyle(patch.animStyle, `${prefix}.updates.animStyle`, errors);
     if ('transformConfig' in patch) {
       next.transformConfig = normalizeTransformConfig(patch.transformConfig, `${prefix}.updates.transformConfig`, errors);
@@ -1498,8 +1509,15 @@ function normalizeTextLine(raw: Record<string, unknown>, errors: string[], prefi
     texSource = rawFromSegments(segments);
   }
 
+  let pinned = false;
+  if ('pinnedToScreen' in raw && raw.pinnedToScreen != null) {
+    if (typeof raw.pinnedToScreen === 'boolean') pinned = raw.pinnedToScreen;
+    else errors.push(`${prefix}.item.pinnedToScreen must be true or false, got ${JSON.stringify(raw.pinnedToScreen)}.`);
+  }
+
   return {
     ...base,
+    ...(pinned ? { pinnedToScreen: true } : {}),
     kind: 'textLine',
     snapBuffer: 0.3,
     raw: texSource,
@@ -2083,7 +2101,7 @@ export function virtualStateAfter(
         virtual = result.items;
         audio = result.audioItems;
       }
-    } else {
+    } else if (!isMarkerEdit(action.edit)) {
       const result = applyTimelineEdit(virtual, audio, action.edit);
       if (result.ok) {
         virtual = result.items;

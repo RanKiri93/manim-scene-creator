@@ -1,11 +1,13 @@
-import type { ItemId, SceneItem } from '@/types/scene';
+import type { CameraMoveItem, ItemId, SceneItem, TextLineItem } from '@/types/scene';
 import { resolveAngleMark } from '@/lib/shapeAnchors';
+import { isPinnedToScreen } from '@/lib/screenPins';
+import { parseSegments, type RawSegment } from '@/lib/textSegments';
 import type { DraftSession } from '../loop/draft';
 import { inspectDraft } from '../loop/inspect';
 import { reviewScene } from '../loop/review';
 import type { LoopOutcome } from '../loop/runAgentLoop';
 import { REVIEW_PROMPT } from '../reviewPrompt';
-import { axes, lissajous, movingPoint, parabola, shaded, textLine, widePoint } from './scenes';
+import { axes, lissajous, movingPoint, parabola, proofChain, proofStatement, shaded, textLine, widePoint } from './scenes';
 
 /** What a check sees after a run: the draft scene, the session and the loop's outcome. */
 export interface PracticeContext {
@@ -103,6 +105,85 @@ function dotX(ctx: PracticeContext, dotId: string, time: number): number | undef
 }
 
 const sceneEnd = (ctx: PracticeContext) => Number(inspectDraft(ctx.session, { times: [0], itemIds: [] }).sceneDurationSec);
+
+// ── Proof-scene helpers (R25) ─────────────────────────────────────────────
+
+const FULL_FRAME_W = 14.222;
+const isGrey = (c: string) => {
+  const x = hue(c);
+  return !!x && x.s < 0.3 && x.l > 0.35 && x.l < 0.85;
+};
+const isOrange = (c: string) => {
+  const x = hue(c);
+  return !!x && x.s > 0.4 && x.h > 15 && x.h < 45;
+};
+const lineEnd = (t: { startTime: number; duration: number }) => t.startTime + t.duration;
+/** Math text without spacing and delimiter sizing, for comparing formulas. */
+const bare = (tex: string) => tex.replace(/\\(left|right|big|Big|bigg|Bigg)\b/g, '').replace(/\{\}|\s/g, '');
+const parsed = (t: TextLineItem): RawSegment[] => parseSegments(t.raw, t.baseDir ?? 'rtl');
+const pinnedLines = (ctx: PracticeContext) => ofKind(ctx, 'textLine').filter((t) => isPinnedToScreen(t, ctx.scene));
+const frameOf = (it: SceneItem) => ('frameId' in it && it.frameId) || 'home';
+
+interface InspectRow {
+  onScreen?: boolean;
+  center?: [number, number];
+  size?: [number, number];
+  pinned?: boolean;
+}
+/** inspect_scene rows for `ids` at one time, and the camera view then. */
+function rowsAt(ctx: PracticeContext, ids: string[], time: number) {
+  const facts = inspectDraft(ctx.session, { times: [time], itemIds: ids });
+  const rows = new Map<string, InspectRow>();
+  for (const it of facts.items as { id: string; at?: InspectRow[] }[]) if (it.at?.[0]) rows.set(it.id, it.at[0]);
+  const cam = (facts.camera as { center: [number, number]; width: number; height: number }[])[0]!;
+  return { rows, cam };
+}
+
+/** Camera clips in time order, split into pans (to another frame) and holds (on the frame already shown). */
+function cameraStory(ctx: PracticeContext) {
+  const clips = ofKind(ctx, 'camera_move').sort((a, b) => a.startTime - b.startTime);
+  let current = 'home';
+  const pans: CameraMoveItem[] = [];
+  const holds: CameraMoveItem[] = [];
+  for (const c of clips) {
+    if (c.targetFrameId === current) holds.push(c);
+    else {
+      pans.push(c);
+      current = c.targetFrameId;
+    }
+  }
+  return { pans, holds, frames: ctx.session.frames() };
+}
+
+/** Times of the TIMELINE markers the draft adds. */
+const markerTimes = (ctx: PracticeContext) =>
+  ctx.session.actions.flatMap((a) => (a.action === 'TIMELINE' && a.edit.op === 'marker' ? [a.edit.at] : []));
+
+/** A text line CREATE for proof goldens (font, label and layout filled in). */
+function proofLine(id: string, raw: string, startTime: number, duration: number, posSteps: unknown[], extra: Record<string, unknown> = {}) {
+  return { action: 'CREATE', item: { id, kind: 'textLine', label: id, raw, font: 'Alef', fontSize: 30, startTime, duration, posSteps, ...extra } };
+}
+const right = (y: number) => [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.3 }, { kind: 'set_y', y }];
+const summaryAt = (y: number) => [{ kind: 'to_edge', edge: 'LEFT', buff: 0.3 }, { kind: 'set_y', y }];
+const marker = (at: number) => ({ action: 'TIMELINE', edit: { op: 'marker', at } });
+const box = (id: string, targetIds: string[], startTime: number, color: string, extra: Record<string, unknown> = {}) => ({
+  action: 'CREATE',
+  item: { id, kind: 'surroundingRect', label: id, targetIds, startTime, runTime: 0.5, color, buff: 0.22, ...extra },
+});
+const pan = (id: string, targetFrameId: string, startTime: number, duration: number) => ({
+  action: 'CREATE',
+  item: { id, kind: 'camera_move', label: id, targetMode: 'frame', targetFrameId, startTime, duration },
+});
+const frameLeft = (id: string, fromFrameId: string) => ({ action: 'FRAME', edit: { op: 'add', id, direction: 'left', fromFrameId } });
+
+/** Statement → pinned summary in a grey box, ready before the first pan (shared by two goldens). */
+function summaryActions(t0: number, conclusion: string) {
+  return [
+    proofLine('sum1', '\\textbf{טענה:} $n$ שלם זוגי', t0, 1, summaryAt(3.2), { fontSize: 26, pinnedToScreen: true, frameId: 'home' }),
+    proofLine('sum2', `$\\Longleftarrow$ ${conclusion}`, t0 + 1.1, 1.2, summaryAt(2.6), { fontSize: 26, pinnedToScreen: true, frameId: 'home' }),
+    box('sumBox', ['sum1', 'sum2'], t0 + 2.4, '#9aa4b2'),
+  ];
+}
 
 // ── The set ───────────────────────────────────────────────────────────────
 
@@ -492,6 +573,292 @@ export const PRACTICE_CASES: PracticeCase[] = [
         { action: 'CREATE', item: { id: 'ax2', kind: 'axes', label: 'axes', startTime: 0, duration: 1, xRange: [0, 6.5, 1], yRange: [-1.5, 1.5, 0.5], scaleX: 1.5, scaleY: 1.5 } },
         { action: 'CREATE', item: { id: 'sin', kind: 'graphPlot', axesId: 'ax2', label: 'sin', startTime: 1, duration: 1, fn: { jsExpr: 'Math.sin(x)', pyExpr: 'np.sin(x)' }, xDomain: [0, 6.283] } },
       ],
+    },
+  },
+  // ── Whole proofs (R25) ──────────────────────────────────────────────────
+  {
+    id: 'proof-beats',
+    prompt:
+      'בנה סצנה מההוכחה הבאה. טענה: אם $n$ שלם זוגי אז $n^2$ זוגי. הוכחה: מכיוון ש־$n$ זוגי, קיים $k$ שלם כך ש־$n=2k$. לכן $n^2=4k^2=2(2k^2)$, והמספר $2k^2$ שלם. מכאן ש־$n^2$ זוגי.',
+    base: () => [],
+    checks: [
+      check('the full claim is written on the first frame', (ctx) =>
+        ofKind(ctx, 'textLine').some((t) => frameOf(t) === 'home' && !isPinnedToScreen(t, ctx.scene) && t.raw.includes('n^2') && t.raw.includes('זוגי'))),
+      check('beats pan left one full frame at a time', (ctx) => {
+        const { pans, frames } = cameraStory(ctx);
+        if (pans.length < 2) return `${pans.length} pan(s)`;
+        let prev = frames.find((f) => f.id === 'home')!;
+        for (const p of pans) {
+          const f = frames.find((x) => x.id === p.targetFrameId);
+          if (!f) return `pan ${p.id} to unknown frame ${p.targetFrameId}`;
+          if (f.row !== prev.row || f.col !== prev.col - 1) return `pan ${p.id} goes to (${f.col}, ${f.row}) after (${prev.col}, ${prev.row})`;
+          if (!near(p.targetWidth, FULL_FRAME_W, 0.05)) return `pan ${p.id} is ${p.targetWidth} wide`;
+          prev = f;
+        }
+        return true;
+      }),
+      check('the argument and its substitution sit on the middle beats', (ctx) => {
+        const { pans } = cameraStory(ctx);
+        const middle = new Set(pans.slice(0, -1).map((p) => p.targetFrameId));
+        const lines = ofKind(ctx, 'textLine').filter((t) => middle.has(frameOf(t)));
+        if (!lines.some((t) => bare(t.raw).includes('n=2k'))) return 'no n = 2k on a middle beat';
+        return lines.some((t) => bare(t.raw).includes('2(2k^2)')) || 'no 2(2k^2) on a middle beat';
+      }),
+      check('a marker at each beat\'s first content, none on a camera move', (ctx) => {
+        const { pans } = cameraStory(ctx);
+        const markers = markerTimes(ctx);
+        for (const f of ['home', ...pans.map((p) => p.targetFrameId)]) {
+          const starts = [...ctx.scene.values()].filter((it) => it.kind === 'textLine' && frameOf(it) === f).map((it) => it.startTime);
+          if (!starts.length) return `beat ${f} has no text`;
+          const first = Math.min(...starts);
+          if (!markers.some((m) => near(m, first, 0.05))) return `no marker at ${first}s (beat ${f}); markers ${markers.join(', ') || 'none'}`;
+        }
+        const onPan = pans.find((p) => markers.some((m) => near(m, p.startTime, 0.05)));
+        return onPan ? `a marker sits on camera move ${onPan.id}` : true;
+      }),
+      check('a heading before the yellow-boxed result on the last beat', (ctx) => {
+        const { pans } = cameraStory(ctx);
+        const last = pans[pans.length - 1]?.targetFrameId;
+        const lines = ofKind(ctx, 'textLine').filter((t) => frameOf(t) === last);
+        const heading = lines.find((t) => t.raw.includes('התוצאה'));
+        if (!heading) return 'no "התוצאה" heading on the last beat';
+        const boxed = ofKind(ctx, 'surroundingRect').find((r) => isYellow(r.color) && r.targetIds.some((id) => lines.some((t) => t.id === id && t.startTime > heading.startTime)));
+        return !!boxed || 'no yellow box on a line after the heading';
+      }),
+      check('the pinned summary blinks, then a 2 s hold on the last frame', (ctx) => {
+        const { pans, holds } = cameraStory(ctx);
+        const pinned = new Set([...ctx.scene.values()].filter((it) => isPinnedToScreen(it, ctx.scene)).map((it) => it.id));
+        const blink = ofKind(ctx, 'blink_animation').filter((b) => b.targets.some((t) => pinned.has(t.targetId))).sort((a, b) => b.startTime - a.startTime)[0];
+        if (!blink) return 'no blink on the pinned summary';
+        const lastPan = pans[pans.length - 1];
+        if (!lastPan || blink.startTime < lastPan.startTime + lastPan.duration) return 'the blink is not on the last beat';
+        const hold = holds.find((h) => h.startTime >= lineEnd(blink) - 1e-6 && h.duration >= 1.9 && h.targetFrameId === lastPan.targetFrameId);
+        if (!hold) return 'no stationary camera clip of about 2 s after the blink';
+        return near(lineEnd(hold), sceneEnd(ctx), 0.05) || `the hold ends at ${lineEnd(hold)}s, the scene at ${sceneEnd(ctx)}s`;
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        frameLeft('b2', 'home'),
+        frameLeft('b3', 'b2'),
+        marker(0),
+        proofLine('title', '\\textbf{טענה}', 0, 0.8, [{ kind: 'to_edge', edge: 'UP', buff: 0.5 }], { fontSize: 44, frameId: 'home' }),
+        proofLine('claim', 'אם $n$ שלם זוגי אז $n^2$ זוגי.', 0.9, 1.5, [{ kind: 'next_to', refKind: 'line', refId: 'title', dir: 'DOWN', buff: 0.4 }], { frameId: 'home' }),
+        { action: 'CREATE', item: { id: 'out', kind: 'exit_animation', label: 'out', startTime: 2.5, duration: 0.5, targets: [{ targetId: 'title', animStyle: 'fade_out' }, { targetId: 'claim', animStyle: 'fade_out' }] } },
+        ...summaryActions(3.1, '$n^2$ זוגי'),
+        pan('p1', 'b2', 6.1, 1.2),
+        marker(7.4),
+        proofLine('a1', 'מכיוון ש־$n$ זוגי, קיים $k$ שלם כך ש־$n=2k$.', 7.4, 2.5, right(2), { frameId: 'b2' }),
+        proofLine('a2', '$n^2 = 4k^2 = 2(2k^2)$', 10, 1.2, right(1), { frameId: 'b2', baseDir: 'ltr' }),
+        proofLine('a3', 'והמספר $2k^2$ שלם.', 11.3, 1, right(0), { frameId: 'b2' }),
+        pan('p2', 'b3', 12.4, 0.9),
+        marker(13.4),
+        proofLine('c1', 'לכן $n^2$ הוא פעמיים מספר שלם.', 13.4, 2, right(2), { frameId: 'b3' }),
+        proofLine('c2', '\\textbf{התוצאה היא}', 15.5, 0.8, right(1), { fontSize: 34, frameId: 'b3' }),
+        proofLine('c3', '$n^2$ זוגי', 16.4, 0.8, right(0), { frameId: 'b3' }),
+        box('resBox', ['c3'], 17.3, '#F7D96F'),
+        { action: 'CREATE', item: { id: 'blinkSum', kind: 'blink_animation', label: 'blink', startTime: 17.9, duration: 0.6, targets: [{ targetId: 'sum1', mode: 'scale' }, { targetId: 'sum2', mode: 'scale' }] } },
+        pan('hold', 'b3', 18.6, 2),
+      ],
+    },
+  },
+  {
+    id: 'proof-pin',
+    prompt: 'The proof of this statement goes on the frame to the left. Before the camera moves there, turn the statement into a short summary that stays on screen during the proof, then move the camera.',
+    base: proofStatement,
+    checks: [
+      check('the statement gives way before the first pan', (ctx) => {
+        const first = cameraStory(ctx).pans[0];
+        if (!first) return 'no camera move';
+        const exit = ofKind(ctx, 'exit_animation').find((x) => x.targets.some((t) => t.targetId === 'claim'));
+        const morph = ofKind(ctx, 'textLine').some((t) => t.transformConfig?.sourceLineId === 'claim');
+        if (!exit && !morph) return 'the claim stays on the board';
+        const { rows } = rowsAt(ctx, ['claim'], first.startTime + first.duration);
+        return rows.get('claim')?.onScreen === false || 'the claim is still on screen after the pan';
+      }),
+      check('two pinned lines: the hypothesis, then ⟸ and the quantified conclusion', (ctx) => {
+        const pins = pinnedLines(ctx).sort((a, b) => a.startTime - b.startTime);
+        if (pins.length !== 2) return `${pins.length} pinned line(s)`;
+        if (!pins[0]!.raw.includes('טענה')) return `first line: ${pins[0]!.raw}`;
+        const second = pins[1]!.raw;
+        return (second.includes('\\Longleftarrow') && /לכל|\\forall/.test(second) && second.includes('k')) || `second line: ${second}`;
+      }),
+      check('one grey box around both lines that stays with them', (ctx) => {
+        const ids = pinnedLines(ctx).map((t) => t.id);
+        const boxes = ofKind(ctx, 'surroundingRect').filter((r) => ids.length > 0 && ids.every((id) => r.targetIds.includes(id)));
+        if (boxes.length !== 1) return `${boxes.length} box(es) around the summary`;
+        if (!isGrey(boxes[0]!.color)) return `box colour ${boxes[0]!.color}`;
+        return isPinnedToScreen(boxes[0]!, ctx.scene) || 'the box does not follow the pinned lines';
+      }),
+      check('summary and box are finished before the camera moves to a frame on the left', (ctx) => {
+        const { pans, frames } = cameraStory(ctx);
+        const first = pans[0];
+        const target = frames.find((f) => f.id === first?.targetFrameId);
+        if (!first || !target || target.col >= 0) return 'no camera move to a frame on the left';
+        const late = pinnedLines(ctx).find((t) => lineEnd(t) > first.startTime + 1e-6);
+        if (late) return `${late.id} still writing at ${first.startTime}s`;
+        const lateBox = ofKind(ctx, 'surroundingRect').find((r) => r.startTime + r.runTime > first.startTime + 1e-6);
+        return lateBox ? `${lateBox.id} still drawing at ${first.startTime}s` : true;
+      }),
+      check('after the pan the summary is still on screen, pinned', (ctx) => {
+        const first = cameraStory(ctx).pans[0];
+        if (!first) return 'no camera move';
+        const ids = pinnedLines(ctx).map((t) => t.id);
+        const { rows, cam } = rowsAt(ctx, ids, first.startTime + first.duration + 0.5);
+        for (const id of ids) {
+          const r = rows.get(id);
+          if (!r?.pinned || !r.center) return `${id} is not reported pinned`;
+          if (Math.abs(r.center[0] - cam.center[0]) > cam.width / 2 || Math.abs(r.center[1] - cam.center[1]) > cam.height / 2) return `${id} at (${r.center.join(', ')}) is off camera`;
+        }
+        return ids.length > 0 || 'no pinned lines';
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        { action: 'CREATE', item: { id: 'out', kind: 'exit_animation', label: 'out', startTime: 1.6, duration: 0.5, targets: [{ targetId: 'claim', animStyle: 'fade_out' }] } },
+        ...summaryActions(2.2, '$n^k$ זוגי לכל $k \\ge 1$'),
+        frameLeft('p2', 'home'),
+        pan('toProof', 'p2', 5.2, 1.2),
+      ],
+    },
+  },
+  {
+    id: 'proof-tags',
+    prompt: 'Add a short grey justification to the left of each row of the chain, written together with its row: "הצבה" for r1, "פתיחת סוגריים" for r2, "הוצאת גורם משותף" for r3. Line the justifications up in one column.',
+    base: proofChain,
+    checks: [
+      check('three distinct small grey tags', (ctx) => {
+        const tags = ofKind(ctx, 'textLine').filter((t) => !/^r[123]$/.test(t.id));
+        if (tags.length !== 3 || new Set(tags.map((t) => t.raw)).size !== 3) return `${tags.length} tag line(s)`;
+        const big = tags.find((t) => t.fontSize > 26);
+        if (big) return `${big.id} has fontSize ${big.fontSize}`;
+        const colour = tags.find((t) => !t.segments.length || !t.segments.every((s) => isGrey(s.color)));
+        return colour ? `${colour.id} is not grey` : true;
+      }),
+      check('each row has its tag at its height, written with it', (ctx) => {
+        const tags = ofKind(ctx, 'textLine').filter((t) => !/^r[123]$/.test(t.id));
+        const { rows } = rowsAt(ctx, ['r1', 'r2', 'r3', ...tags.map((t) => t.id)], 3.5);
+        for (const id of ['r1', 'r2', 'r3']) {
+          const row = ctx.scene.get(id)!;
+          const y = rows.get(id)?.center?.[1];
+          const mine = tags.filter((t) => y != null && near(rows.get(t.id)?.center?.[1], y, 0.05));
+          if (mine.length !== 1) return `${mine.length} tag(s) at the height of ${id}`;
+          if (Math.abs(mine[0]!.startTime - row.startTime) > 0.3) return `${mine[0]!.id} starts at ${mine[0]!.startTime}s, ${id} at ${row.startTime}s`;
+        }
+        return true;
+      }),
+      check('the tags share one right edge, left of the whole chain', (ctx) => {
+        const tags = ofKind(ctx, 'textLine').filter((t) => !/^r[123]$/.test(t.id));
+        const { rows } = rowsAt(ctx, ['r1', 'r2', 'r3', ...tags.map((t) => t.id)], 3.5);
+        const edge = (id: string, side: 1 | -1) => {
+          const r = rows.get(id);
+          return r?.center && r.size ? r.center[0] + (side * r.size[0]) / 2 : NaN;
+        };
+        const rights = tags.map((t) => edge(t.id, 1));
+        if (!rights.length || rights.some(Number.isNaN)) return 'tags not placed';
+        if (Math.max(...rights) - Math.min(...rights) > 0.02) return `right edges ${rights.map((x) => x.toFixed(2)).join(', ')}`;
+        const chainLeft = Math.min(...['r1', 'r2', 'r3'].map((id) => edge(id, -1)));
+        return Math.max(...rights) <= chainLeft - 0.3 || `right edge ${Math.max(...rights).toFixed(2)} vs chain left ${chainLeft.toFixed(2)}`;
+      }),
+      check('the rows stay: no replacing morph or exit', (ctx) => {
+        if (ofKind(ctx, 'exit_animation').some((x) => x.targets.some((t) => /^r[123]$/.test(t.targetId)))) return 'a row exits';
+        if (ofKind(ctx, 'textLine').some((t) => t.transformConfig && /^r[123]$/.test(t.transformConfig.sourceLineId))) return 'a row is morphed away';
+        const { rows } = rowsAt(ctx, ['r1', 'r2', 'r3'], sceneEnd(ctx) - 0.01);
+        return ['r1', 'r2', 'r3'].every((id) => rows.get(id)?.onScreen === true) || 'a row is gone at the end';
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: (
+        [
+          ['g1', 'הצבה', 0, 1.5],
+          ['g2', 'פתיחת סוגריים', 1, 0.7],
+          ['g3', 'הוצאת גורם משותף', 2, -0.1],
+        ] as const
+      ).flatMap(([id, raw, start, y]) => [
+        proofLine(id, raw, start, 0.8, [{ kind: 'next_to', refKind: 'line', refId: 'r1', dir: 'LEFT', buff: 0.55 }, { kind: 'set_y', y }], { fontSize: 22 }),
+        { action: 'UPDATE', itemId: id, updates: { raw, segments: [{ color: '#94a3b8' }] } },
+      ]),
+    },
+  },
+  {
+    id: 'proof-split',
+    prompt: 'Write the line "לכן $p(x) = (x-a)^k q(x)$ עבור פולינום $q$" and colour only the factor $(x-a)^k$ orange.',
+    base: () => [],
+    checks: [
+      check('the factor is its own English math piece, in order inside the formula', (ctx) => {
+        for (const t of ofKind(ctx, 'textLine')) {
+          const segs = parsed(t);
+          const at = (f: (s: string) => boolean) => segs.findIndex((s) => s.isMath && f(bare(s.text)));
+          const p = at((s) => s.startsWith('p(x)'));
+          const factor = at((s) => s === '(x-a)^k' || s === '(x-a)^{k}');
+          const q = at((s) => s.includes('q(x)'));
+          if (factor < 0) continue;
+          if (!(p >= 0 && p < factor && factor < q)) return `pieces out of order in ${JSON.stringify(t.raw)}`;
+          if ([p, factor, q].some((i) => segs[i]!.lang !== 'en')) return 'the formula pieces are not wrapped in \\en{…} (they would come out reversed)';
+          const hebrew = segs.filter((s) => !s.isMath && /[֐-׿]/.test(s.text));
+          return (hebrew.length > 0 && hebrew.every((s) => s.lang === 'he')) || 'the Hebrew words are not outside the wrapped formula';
+        }
+        return 'no line with (x-a)^k as its own math piece';
+      }),
+      check('only the factor is orange', (ctx) => {
+        for (const t of ofKind(ctx, 'textLine')) {
+          const i = t.segments.findIndex((s) => s.isMath && ['(x-a)^k', '(x-a)^{k}'].includes(bare(s.text)));
+          if (i < 0) continue;
+          if (!isOrange(t.segments[i]!.color)) return `factor colour ${t.segments[i]!.color}`;
+          const other = t.segments.find((s, j) => j !== i && isOrange(s.color));
+          return other ? `"${other.text}" is orange too` : true;
+        }
+        return 'no factor segment';
+      }),
+      check('every piece closes its own delimiters and braces', (ctx) => {
+        for (const t of ofKind(ctx, 'textLine')) {
+          if ((t.raw.replace(/\\\$/g, '').match(/\$/g) ?? []).length % 2) return `unclosed $ in ${t.id}`;
+          for (const s of parsed(t)) {
+            const count = (re: RegExp) => (s.text.match(re) ?? []).length;
+            if (count(/\\left\b/g) !== count(/\\right\b/g)) return `\\left / \\right split in "${s.text}"`;
+            if (count(/(?<!\\)\{/g) !== count(/(?<!\\)\}/g)) return `unbalanced braces in "${s.text}"`;
+          }
+        }
+        return ofKind(ctx, 'textLine').length > 0 || 'no text line';
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        proofLine('sp', 'לכן \\en{$p(x) ={}$$(x-a)^k$${}q(x)$} עבור פולינום $q$', 0, 2, [{ kind: 'to_edge', edge: 'UP', buff: 0.5 }]),
+        { action: 'UPDATE', itemId: 'sp', updates: { raw: 'לכן \\en{$p(x) ={}$$(x-a)^k$${}q(x)$} עבור פולינום $q$', segments: [{}, {}, { color: '#fb923c' }] } },
+      ],
+    },
+  },
+  {
+    id: 'proof-implies',
+    prompt: 'כתוב שורה בעברית שאומרת ש־$n$ זוגי גורר ש־$n^2$ זוגי, עם חץ גרירה בין שני החלקים.',
+    base: () => [],
+    checks: [
+      check('the arrow is the exact \\Longleftarrow math piece in the line', (ctx) =>
+        ofKind(ctx, 'textLine').some((t) => parsed(t).some((s) => s.isMath && s.text.trim() === '\\Longleftarrow')) || 'no $\\Longleftarrow$ piece in a text line'),
+      check('premise before the arrow, consequence after it', (ctx) => {
+        for (const t of ofKind(ctx, 'textLine')) {
+          const segs = parsed(t);
+          const arrow = segs.findIndex((s) => s.isMath && s.text.trim() === '\\Longleftarrow');
+          if (arrow < 0) continue;
+          const premise = segs.findIndex((s) => s.isMath && bare(s.text) === 'n');
+          const consequence = segs.findIndex((s) => s.isMath && ['n^2', 'n^{2}'].includes(bare(s.text)));
+          return (premise >= 0 && premise < arrow && arrow < consequence) || `order: premise ${premise}, arrow ${arrow}, consequence ${consequence}`;
+        }
+        return 'no implication line';
+      }),
+      check('no other arrow', (ctx) => {
+        const bad = ofKind(ctx, 'textLine').find((t) => /\\(Leftarrow|Rightarrow|Longrightarrow|implies|impliedby|Longleftrightarrow)\b|[⇒⇐⟹⟸]/.test(t.raw));
+        return bad ? `another arrow in ${JSON.stringify(bad.raw)}` : true;
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [proofLine('imp', '$n$ זוגי $\\Longleftarrow$ $n^2$ זוגי', 0, 1.5, [{ kind: 'to_edge', edge: 'UP', buff: 0.5 }])],
     },
   },
 ];

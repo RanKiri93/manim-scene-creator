@@ -35,6 +35,27 @@ describe('text line provider schema parity', () => {
       expect(schema).toHaveProperty('englishFont');
     }
   });
+
+  it('declares the screen pin and the proof-scene fields identically in canonical and Gemini create and update schemas', () => {
+    const actionItems = AGENT_CHAT_RESPONSE_JSON_SCHEMA.properties.actions.items as unknown as { anyOf: { properties: Record<string, { properties?: Record<string, unknown> }> }[] };
+    const canonicalCreate = actionItems.anyOf[0]!.properties.item!.properties!;
+    const canonicalUpdate = actionItems.anyOf[1]!.properties.updates!.properties!;
+    const geminiItem = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties.item.properties as Record<string, unknown>;
+    const geminiUpdate = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties.updates.properties as Record<string, unknown>;
+    const fields = ['pinnedToScreen', 'raw', 'font', 'label', 'posSteps', 'segments', 'frameId', 'targetIds', 'buff', 'runTime', 'fontSize', 'color'];
+    for (const field of fields) {
+      for (const schema of [canonicalCreate, canonicalUpdate, geminiItem, geminiUpdate]) expect(schema).toHaveProperty(field);
+      // Same declaration in both providers, so one cannot drift from the other.
+      expect(geminiItem[field]).toEqual(canonicalCreate[field]);
+      expect(geminiUpdate[field]).toEqual(canonicalUpdate[field]);
+    }
+    expect(canonicalCreate.pinnedToScreen).toMatchObject({ type: 'boolean' });
+    expect(JSON.stringify(canonicalCreate.pinnedToScreen)).toMatch(/textLine/);
+    expect(canonicalUpdate.segments).toMatchObject({ type: 'array', items: { properties: { color: { type: 'string' } } } });
+    expect(canonicalCreate.posSteps).toMatchObject({ items: { properties: { kind: { enum: ['to_edge', 'next_to', 'shift', 'set_x', 'set_y', 'absolute'] } } } });
+    // Gemini stays flat: no keyword Gemini rejects anywhere in its schema.
+    expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/"(oneOf|anyOf|const|additionalProperties|\$schema)"/);
+  });
 });
 
 describe('graph motion provider schema parity', () => {

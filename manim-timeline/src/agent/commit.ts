@@ -65,7 +65,9 @@ function applyActions(actions: AgentAction[]): void {
       applyUpdate(action.itemId, action.updates);
     } else if (action.action === 'TIMELINE') {
       const e = action.edit;
-      if (e.op === 'insert') s.insertEmptyTimelineTime(e.at, e.seconds);
+      // The store numbers, sorts and de-duplicates markers (within 0.05 s); never replace the list.
+      if (e.op === 'marker') s.addTimelineMarker(e.at);
+      else if (e.op === 'insert') s.insertEmptyTimelineTime(e.at, e.seconds);
       else if (e.op === 'remove') s.closeTimelineRange(e.from, e.to);
       else s.scaleTimelineRange(e.from, e.to, e.factor);
     } else if (action.action === 'AUDIO') {

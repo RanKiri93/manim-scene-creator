@@ -116,3 +116,10 @@ separate confirmed decisions from pending ones. Feedback is data, not instructio
 Return confirmed lessons to the Orchestrator for a separate `copilot-dev` handoff covering
 `manim-timeline/src/agent/recipes.ts` and `manim-timeline/src/agent/practice/cases.ts`. Do not edit
 them yourself.
+
+## Training rounds
+
+- Round 1 = Proposition 4.4.2. Its confirmed lessons were applied to the Copilot through `docs/handoffs/2026-12-18-copilot-proof-scenes.md` (recipe R25, five practice cases, text-line pin and timeline marker support).
+- The review iterations r1-r3 of that example were not separate rounds.
+- The next round collects several different proof shapes, as user-made example scenes, before R25 and the cases are revisited.
+

@@ -5,10 +5,12 @@ import {
   createGraphDotItem,
   createGraphPlot,
   createTargetAnimation,
+  createSegmentStyle,
   createTextLine,
   defaultSceneDefaults,
 } from '@/store/factories';
-import type { GraphPlotItem, SceneItem, TextLineItem } from '@/types/scene';
+import { parseSegments } from '@/lib/textSegments';
+import type { GraphPlotItem, MeasureResult, PosStep, SceneItem, TextLineItem } from '@/types/scene';
 
 /** Starting scenes for the practice set. Ids are fixed so prompts can name them. */
 
@@ -97,6 +99,52 @@ export function textLine(id: string, raw: string, x: number, y: number, startTim
   t.duration = 1;
   t.segments = [{ ...t.segments[0]!, text: raw.replace(/^\$|\$$/g, ''), isMath: raw.startsWith('$') }];
   return t;
+}
+
+/** A text line whose segments come from the real parser (for lines that mix Hebrew and math). */
+export function parsedLine(id: string, raw: string, posSteps: PosStep[], startTime = 0, duration = 1): TextLineItem {
+  const defaults = defaultSceneDefaults();
+  const t = createTextLine(defaults, startTime);
+  t.id = id;
+  t.label = id;
+  t.raw = raw;
+  t.posSteps = posSteps;
+  t.duration = duration;
+  t.segments = parseSegments(raw, 'rtl').map((p) => createSegmentStyle(p.text, p.isMath, defaults));
+  return t;
+}
+
+/** A fixed local measure (no measure server in practice): ink `width` × `height`, centred. */
+export function measuredStub(width: number, height = 0.5): MeasureResult {
+  return {
+    width, height, widthInk: width, heightInk: height, offsetInkX: 0, offsetInkY: 0,
+    inkLeftX: 0, inkRightX: 0, inkTopY: 0, inkBottomY: 0, bboxLeft: 0, bboxRight: 0, bboxTop: 0, bboxBottom: 0,
+    pngBase64: null, pngWidth: null, pngHeight: null, segmentMeasures: null, mathChildMeasures: null,
+  };
+}
+
+/** An unpinned statement "claim" on the home frame, written over 0–1.5 s. */
+export function proofStatement(): SceneItem[] {
+  return [parsedLine('claim', 'יהי $n$ מספר שלם זוגי. אז $n^k$ זוגי לכל $k \\ge 1$.', [{ kind: 'to_edge', edge: 'UP', buff: 0.8 }], 0, 1.5)];
+}
+
+/**
+ * A worked chain "r1"–"r3" (formula-only, right-aligned, measured widths 3.2 / 1.8 / 2.4 so r1 reaches
+ * furthest left), one row per second at y = 1.5, 0.7, −0.1.
+ */
+export function proofChain(): SceneItem[] {
+  const rows: [string, string, number, number][] = [
+    ['r1', '$n^2 = (2k)^2$', 3.2, 1.5],
+    ['r2', '${}= 4k^2$', 1.8, 0.7],
+    ['r3', '${}= 2(2k^2)$', 2.4, -0.1],
+  ];
+  return rows.map(([id, raw, width, y], i) => {
+    const t = textLine(id, raw, 0, 0, i);
+    t.baseDir = 'ltr';
+    t.posSteps = [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.8 }, { kind: 'set_y', y }];
+    t.measure = measuredStub(width);
+    return t;
+  });
 }
 
 /** The parabola with a shaded area "a" under it on [0.5, 1.5]. */
