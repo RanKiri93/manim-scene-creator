@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findUnwrappedForeignRuns, wrapForeignRuns } from './textDirectionLint';
+import {
+  findBackwardArrows,
+  findUnwrappedForeignRuns,
+  flipBackwardArrows,
+  wrapForeignRuns,
+} from './textDirectionLint';
 import { parseSegments } from './textSegments';
 
 const texts = (raw: string, dir: 'rtl' | 'ltr' = 'rtl') =>
@@ -51,5 +56,53 @@ describe('wrapForeignRuns', () => {
   it('is a no-op when nothing is unwrapped', () => {
     const raw = String.raw`אם \en{x} אז`;
     expect(wrapForeignRuns(raw)).toBe(raw);
+  });
+});
+
+describe('findBackwardArrows', () => {
+  const arrows = (raw: string, dir: 'rtl' | 'ltr' = 'rtl') =>
+    findBackwardArrows(raw, dir).map((a) => `${a.command}>${a.replacement}`);
+
+  it('flags an implication arrow alone between Hebrew words', () => {
+    expect(arrows(String.raw`יש קיום ויחידות $\Rightarrow$ מרחב הפתרונות מממד 2`)).toEqual([
+      String.raw`\Rightarrow>\Longleftarrow`,
+    ]);
+  });
+
+  it('allows spacing around the arrow and finds each one', () => {
+    expect(arrows(String.raw`א $\quad\implies\;$ ב || $ \to $ ג`)).toEqual([
+      String.raw`\implies>\Longleftarrow`,
+      String.raw`\to>\leftarrow`,
+    ]);
+  });
+
+  it('leaves arrows inside a formula, arrows that already point left, and English runs', () => {
+    expect(arrows(String.raw`אם $x>0 \Rightarrow y>0$ אז`)).toEqual([]);
+    expect(arrows(String.raw`א $\Longleftarrow$ ב $\iff$ ג`)).toEqual([]);
+    expect(arrows(String.raw`אם \en{$a$ $\Rightarrow$ $b$} אז`)).toEqual([]);
+    expect(arrows(String.raw`$\Rightarrowtail$ $\to\to$ א`)).toEqual([]);
+  });
+
+  it('flags only Hebrew runs of a left-to-right line', () => {
+    expect(arrows(String.raw`if $\Rightarrow$ then`, 'ltr')).toEqual([]);
+    expect(arrows(String.raw`so \he{א $\Rightarrow$ ב}`, 'ltr')).toEqual([String.raw`\Rightarrow>\Longleftarrow`]);
+  });
+
+  it('skips escaped dollars and unclosed math', () => {
+    expect(arrows(String.raw`עולה \$5 $\Rightarrow$ ב`)).toEqual([String.raw`\Rightarrow>\Longleftarrow`]);
+    expect(arrows(String.raw`א $\Rightarrow ב`)).toEqual([]);
+  });
+});
+
+describe('flipBackwardArrows', () => {
+  it('replaces every backward arrow and keeps the rest of the source', () => {
+    expect(flipBackwardArrows(String.raw`א $\Rightarrow$ ב || $x \to 0$ $\;\to$ ג`)).toBe(
+      String.raw`א $\Longleftarrow$ ב || $x \to 0$ $\;\leftarrow$ ג`,
+    );
+  });
+
+  it('keeps the segments of the line', () => {
+    const raw = String.raw`א || $\Rightarrow$ || ב`;
+    expect(parseSegments(flipBackwardArrows(raw)).length).toBe(parseSegments(raw).length);
   });
 });

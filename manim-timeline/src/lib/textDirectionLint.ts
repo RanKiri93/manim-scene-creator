@@ -117,3 +117,104 @@ export function wrapForeignRuns(raw: string, baseDir: TextBaseDir = 'rtl'): stri
   }
   return out;
 }
+
+/**
+ * Editor hint for text lines: an implication arrow that stands alone in its `$…$` between
+ * right-to-left words. The line is one right-to-left paragraph, so the words and math pieces run
+ * from right to left and `$\Rightarrow$` points back at what came before it. A Hebrew implication
+ * is `$\Longleftarrow$` (premise on the right, conclusion on the left).
+ */
+export interface BackwardArrow {
+  /** Offsets of the arrow command in `raw` (end exclusive). */
+  start: number;
+  end: number;
+  /** The arrow as typed, e.g. `\Rightarrow`. */
+  command: string;
+  /** The arrow that points in reading direction. */
+  replacement: string;
+}
+
+/** Right-pointing arrows and what they become in a right-to-left run. */
+const FLIPPED_ARROW: Record<string, string> = {
+  '\\Rightarrow': '\\Longleftarrow',
+  '\\Longrightarrow': '\\Longleftarrow',
+  '\\implies': '\\Longleftarrow',
+  '\\rightarrow': '\\leftarrow',
+  '\\longrightarrow': '\\longleftarrow',
+  '\\to': '\\leftarrow',
+};
+
+/** Spacing that may sit around the arrow inside its `$…$`. */
+const MATH_SPACING = /^(?:\s|\\(?:quad|qquad|[,;:! ])|~)*$/;
+
+/** Index of the `$` closing the math opened at `openIdx`, or -1. Skips `\$`. */
+function closeDollar(s: string, openIdx: number): number {
+  for (let i = openIdx + 1; i < s.length; i++) {
+    if (s[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (s[i] === '$') return i;
+  }
+  return -1;
+}
+
+function scanArrows(raw: string, from: number, to: number, lang: TextLang, out: BackwardArrow[]): void {
+  let i = from;
+  while (i < to) {
+    const c = raw[i]!;
+    if (c === '\\') {
+      const wrapperLang = (Object.keys(LANG_WRAPPER) as TextLang[]).find((l) =>
+        raw.startsWith(LANG_WRAPPER[l], i),
+      );
+      if (wrapperLang) {
+        const open = i + LANG_WRAPPER[wrapperLang].length - 1;
+        const close = closeBrace(raw, open);
+        if (close >= 0 && close < to) {
+          scanArrows(raw, open + 1, close, wrapperLang, out);
+          i = close + 1;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (c === '$') {
+      const close = closeDollar(raw, i);
+      if (close < 0 || close >= to) return;
+      if (lang === 'he') {
+        const body = raw.slice(i + 1, close);
+        const arrows = [...body.matchAll(/\\[A-Za-z]+/g)].filter((m) => FLIPPED_ARROW[m[0]]);
+        const m = arrows[0];
+        if (arrows.length === 1 && m) {
+          const rest = body.slice(0, m.index) + ' ' + body.slice(m.index + m[0].length);
+          if (MATH_SPACING.test(rest)) {
+            const start = i + 1 + m.index;
+            out.push({ start, end: start + m[0].length, command: m[0], replacement: FLIPPED_ARROW[m[0]]! });
+          }
+        }
+      }
+      i = close + 1;
+      continue;
+    }
+    i++;
+  }
+}
+
+/** Arrows alone in their `$…$` in a right-to-left run of the line, which point backwards. */
+export function findBackwardArrows(raw: string, baseDir: TextBaseDir = 'rtl'): BackwardArrow[] {
+  const out: BackwardArrow[] = [];
+  scanArrows(raw, 0, raw.length, baseLangOf(baseDir), out);
+  return out;
+}
+
+/** `raw` with every backward arrow replaced by the one that points in reading direction. */
+export function flipBackwardArrows(raw: string, baseDir: TextBaseDir = 'rtl'): string {
+  let out = raw;
+  const arrows = findBackwardArrows(raw, baseDir);
+  for (let r = arrows.length - 1; r >= 0; r--) {
+    const { start, end, replacement } = arrows[r]!;
+    out = `${out.slice(0, start)}${replacement}${out.slice(end)}`;
+  }
+  return out;
+}

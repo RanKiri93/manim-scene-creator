@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { measureErrorParts } from '@/lib/measureErrorText';
 import { useSceneStore } from '@/store/useSceneStore';
 import type { MatrixAlign, MatrixCell, MatrixIntroStyle, MatrixItem } from '@/types/scene';
 import NumberInput from '@/components/NumberInput';
@@ -179,7 +180,7 @@ export default function MatrixEditor({ item }: MatrixEditorProps) {
         {item.measureError ? (
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="m-0 text-meta text-danger" dir="auto">
-              Typesetting failed: {item.measureError.split('\n')[0]}
+              Typesetting failed: {measureErrorParts(item.measureError).reason}
             </p>
             <button
               type="button"

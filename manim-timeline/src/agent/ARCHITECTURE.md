@@ -357,7 +357,8 @@ Real LLM responses are noisy. The validator has two responsibilities:
   `practice/history.jsonl`; the report names cases that got worse since the last run of that model.
 - `review_scene({ times? })` (`loop/review.ts`): findings with item ids and times — `offscreen` and `textOverlap`
   (via `inspectDraft` at each clip's entered / leaving times), `lowContrast` (WCAG 3:1 on black), `unwrappedText`
-  (`findUnwrappedForeignRuns`), `idleGap` (≥ 4 s with no clip animating and no narration), `exportError`. The
+  (`findUnwrappedForeignRuns`), `backwardArrow` (`findBackwardArrows`: a right-pointing arrow alone in its
+  `$…$` between right-to-left words), `idleGap` (≥ 4 s with no clip animating and no narration), `exportError`. The
   panel's *Review* button sends `REVIEW_PROMPT`; recipe R23 fixes everything in one draft and reviews again.
 - Style notes: the project's `copilotNotes` (`MultiSceneProjectFile`, `useProjectScenesStore`) go into the payload
   as `projectNotes` (rule 15). A reply may carry `styleNote` (both schemas; in the loop `finish({ reply,

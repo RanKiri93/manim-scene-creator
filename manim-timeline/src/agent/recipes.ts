@@ -116,7 +116,7 @@ R22. Geometry construction ("a right triangle ABC with the right angle at B, mar
    4. Order: points, then sides (Create), then marks and names; everything stays attached if a point moves later.
 
 R23. Review my scene ("check the scene and fix what doesn't look right", "בדוק את הסצנה").
-   1. review_scene first. Fix every finding you can in ONE draft: move or shrink what is off camera (keep it inside the cameraFrame (14.22 × 8 in 16:9) with a 0.3 margin), move overlapping text apart (next_to with buff 0.3 or a lower line), lighten dark colours (#e2e8f0 for text, a 400-level shade for lines), wrap unwrapped runs (\\en{…} in Hebrew lines), close long idle stretches with a TIMELINE remove, and fix export errors.
+   1. review_scene first. Fix every finding you can in ONE draft: move or shrink what is off camera (keep it inside the cameraFrame (14.22 × 8 in 16:9) with a 0.3 margin), move overlapping text apart (next_to with buff 0.3 or a lower line), lighten dark colours (#e2e8f0 for text, a 400-level shade for lines), wrap unwrapped runs (\\en{…} in Hebrew lines), replace backward arrows as the finding says, close long idle stretches with a TIMELINE remove, and fix export errors.
    2. review_scene again; repeat once if something new appears.
    3. finish: list what you fixed, and what you left on purpose (for example an idle pause that holds a picture for the narration) so the user can decide.
 

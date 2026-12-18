@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { measureErrorParts } from '@/lib/measureErrorText';
 import { Group, Rect, Image as KonvaImage, Text } from 'react-konva';
 import type {
   AudioTrackItem,
@@ -229,6 +230,7 @@ export default function TextLineNode({
     posSteps: item.posSteps,
     canvasToManim,
     textSnap,
+    locked: item.locked === true,
   });
 
   // Manim → canvas position using resolved coordinates
@@ -310,6 +312,8 @@ export default function TextLineNode({
       : null;
 
   const displayLabel = item.label || item.raw.slice(0, 30) || '(empty line)';
+  // A line LaTeX could not typeset has no preview; say why on the stage, not only in its panel.
+  const errorLabel = item.measureError ? `⚠ ${measureErrorParts(item.measureError).reason}` : null;
 
   const imageGeometry: ImageGeometry | null = hasMeasure && item.measure
     ? {
@@ -660,7 +664,15 @@ export default function TextLineNode({
         y={-pxH / 2 + offY}
         width={pxW}
         height={pxH}
-        stroke={isSelected ? CANVAS_CHROME.selection : !draggable ? CANVAS_CHROME.locked : CANVAS_CHROME.idleOutline}
+        stroke={
+          isSelected
+            ? CANVAS_CHROME.selection
+            : errorLabel
+              ? CANVAS_CHROME.error
+              : !draggable
+                ? CANVAS_CHROME.locked
+                : CANVAS_CHROME.idleOutline
+        }
         strokeWidth={isSelected ? 2 : 1}
         dash={!draggable ? [6, 3] : isSelected ? undefined : [4, 4]}
         cornerRadius={2}
@@ -676,9 +688,9 @@ export default function TextLineNode({
         <Text
           x={-pxW / 2 + offX + 4}
           y={-pxH / 2 + offY + 2}
-          text={displayLabel}
+          text={errorLabel ?? displayLabel}
           fontSize={11}
-          fill={CANVAS_CHROME.label}
+          fill={errorLabel ? CANVAS_CHROME.error : CANVAS_CHROME.label}
           width={pxW - 8}
           ellipsis
           wrap="none"

@@ -111,6 +111,7 @@ from hebrew_matrix import BRACKETS as MATRIX_BRACKETS, MAX_SIZE as MATRIX_MAX_SI
 from dataclasses import replace as dc_replace
 
 from hebrew_math_parser import Segment, parse_segments, segment_part
+from tex_errors import summarize_tex_failure
 import audio_mixdown
 import video_concat
 
@@ -460,6 +461,13 @@ def _apply_segment_styles(line: HebrewMathLine, styles: list[SegmentStyleIn]) ->
                 mob.set_color(st.color)
 
 
+def _failure_text(e: BaseException, tb: str | None = None) -> str:
+    """Error text for a failed measure: a plain-words first line when TeX failed, then details."""
+    details = f"{type(e).__name__}: {e}" + (f"\n{tb}" if tb else "")
+    summary = summarize_tex_failure(e)
+    return f"{summary}\n\n{details}" if summary else details
+
+
 def measure_line(req: MeasureRequest) -> MeasureResponse:
     try:
         kwargs: dict = {"font_size": req.font_size}
@@ -580,10 +588,7 @@ def measure_line(req: MeasureRequest) -> MeasureResponse:
             math_child_boxes=math_child_boxes or None,
         )
     except Exception as e:
-        return MeasureResponse(
-            ok=False,
-            error=f"{type(e).__name__}: {e}\n{traceback.format_exc()}",
-        )
+        return MeasureResponse(ok=False, error=_failure_text(e, traceback.format_exc()))
 
 
 def _mob_box(mob: Mobject) -> SegmentBoxOut | None:
@@ -650,7 +655,7 @@ def measure_matrix(req: MatrixMeasureRequest) -> MatrixMeasureResponse:
         out.bar_box = _mob_box(m.get_bar())
         return out
     except Exception as e:
-        return MatrixMeasureResponse(ok=False, error=f"{type(e).__name__}: {e}")
+        return MatrixMeasureResponse(ok=False, error=_failure_text(e))
 
 
 def _manim_color_maybe(hex_str: str) -> object:

@@ -70,6 +70,14 @@ describe('review_scene', () => {
     expect(findings.find((f) => f.kind === 'exportError')!.message).toMatch(/Connector/);
   });
 
+  it('finds an implication arrow that points backwards in a Hebrew line', () => {
+    const s = session([text('t1', String.raw`יש קיום $\Rightarrow$ ממד 2`, 0, 2, 0), text('t2', String.raw`א $\Longleftarrow$ ב`, 0, 0, 0.8)]);
+    const found = reviewScene(s).findings.filter((f) => f.kind === 'backwardArrow');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ itemIds: ['t1'] });
+    expect(found[0]!.message).toContain('\\Longleftarrow');
+  });
+
   it('finds nothing in a clean scene, and is a loop tool the prompt teaches', async () => {
     const s = session([text('t1', 'שלום', 0, 2, 0), text('t2', 'עולם', 0, 0, 0.8)]);
     expect(reviewScene(s).findings).toEqual([]);

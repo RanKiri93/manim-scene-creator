@@ -1,8 +1,15 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSceneStore } from '@/store/useSceneStore';
 import { parseSegments } from '@/lib/textSegments';
-import { findUnwrappedForeignRuns, foreignLangOf, wrapForeignRuns } from '@/lib/textDirectionLint';
+import {
+  findBackwardArrows,
+  findUnwrappedForeignRuns,
+  flipBackwardArrows,
+  foreignLangOf,
+  wrapForeignRuns,
+} from '@/lib/textDirectionLint';
 import { effectiveStart } from '@/lib/time';
+import { measureErrorParts } from '@/lib/measureErrorText';
 import { scaleSegmentAnimForLineDuration } from '@/lib/segmentAnimDurations';
 import {
   LATEX_DEFAULT_ENGLISH_FONT,
@@ -128,11 +135,16 @@ export default function LineEditor({ item }: LineEditorProps) {
     () => parseSegments(item.raw, baseDir).map((s) => (s.isMath ? 'math' : s.lang)),
     [item.raw, baseDir],
   );
+  const measureError = useMemo(
+    () => (item.measureError ? measureErrorParts(item.measureError) : null),
+    [item.measureError],
+  );
   const foreignRuns = useMemo(
     () => findUnwrappedForeignRuns(item.raw, baseDir),
     [item.raw, baseDir],
   );
   const foreignWrapper = foreignLangOf(baseDir) === 'en' ? '\\en{…}' : '\\he{…}';
+  const backwardArrows = useMemo(() => findBackwardArrows(item.raw, baseDir), [item.raw, baseDir]);
 
   const animStyle: AnimStyle = item.animStyle ?? 'write';
 
@@ -233,6 +245,33 @@ export default function LineEditor({ item }: LineEditorProps) {
             </Button>
           </div>
         )}
+        {backwardArrows.length > 0 && (
+          <div className="mt-1 flex items-start gap-2">
+            <p className="flex-1 text-meta text-warn">
+              Hebrew reads right to left, so{' '}
+              {[...new Set(backwardArrows.map((a) => a.command))].join(', ')} points back at what
+              came before it. An implication in Hebrew is \Longleftarrow.
+            </p>
+            <Button size="sm" onClick={() => onRawChange(flipBackwardArrows(item.raw, baseDir))}>
+              Point {backwardArrows.length > 1 ? 'them' : 'it'} left
+            </Button>
+          </div>
+        )}
+        {measureError && (
+          <div role="alert" className="mt-1 text-meta text-danger bg-danger/10 rounded-ctl px-2 py-1">
+            <p className="m-0" dir="auto">
+              Can’t typeset this line: {measureError.reason}
+            </p>
+            {measureError.details && (
+              <details className="mt-1 text-chalk-faint">
+                <summary className="cursor-pointer select-none hover:text-chalk">Technical details</summary>
+                <pre className="m-0 mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-meta" dir="ltr">
+                  {measureError.details}
+                </pre>
+              </details>
+            )}
+          </div>
+        )}
       </div>
 
       <Segmented
@@ -281,11 +320,6 @@ export default function LineEditor({ item }: LineEditorProps) {
         />
       </div>
 
-      {item.measureError && (
-        <p className="text-meta text-danger bg-danger/10 rounded-ctl px-2 py-1">
-          Measure error: {item.measureError}
-        </p>
-      )}
       {item.measure && (
         <p className="text-meta text-chalk-faint">
           Measured: {item.measure.width.toFixed(2)} x {item.measure.height.toFixed(2)} Manim units

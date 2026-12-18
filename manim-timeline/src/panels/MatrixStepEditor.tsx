@@ -1,4 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
+import { measureErrorParts } from '@/lib/measureErrorText';
 import { useSceneStore } from '@/store/useSceneStore';
 import type { ItemId, MatrixItem, MatrixStepOp, MatrixStepSpec, SceneItem, TargetAnimationItem } from '@/types/scene';
 import NumberInput from '@/components/NumberInput';
@@ -314,7 +315,7 @@ export default function MatrixStepEditor({ item }: MatrixStepEditorProps) {
       {resultView.measureError ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="m-0 text-meta text-danger" dir="auto">
-            Typesetting the result failed: {resultView.measureError.split('\n')[0]}
+            Typesetting the result failed: {measureErrorParts(resultView.measureError).reason}
           </p>
           <button type="button" className={linkBtn} onClick={() => setMatrixStepMeasure(item.id, '', null, null)}>
             Try again

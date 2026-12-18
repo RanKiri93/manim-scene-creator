@@ -1,13 +1,13 @@
 import type { ItemId, SceneItem } from '@/types/scene';
 import { exportManimCode } from '@/codegen/manimExporter';
-import { findUnwrappedForeignRuns } from '@/lib/textDirectionLint';
+import { findBackwardArrows, findUnwrappedForeignRuns } from '@/lib/textDirectionLint';
 import { effectiveEnd, effectiveStart } from '@/lib/time';
 import type { DraftSession } from './draft';
 import { inspectDraft } from './inspect';
 
 /** One thing that does not look right, with where and when. */
 export interface ReviewFinding {
-  kind: 'offscreen' | 'textOverlap' | 'lowContrast' | 'unwrappedText' | 'idleGap' | 'exportError';
+  kind: 'offscreen' | 'textOverlap' | 'lowContrast' | 'unwrappedText' | 'backwardArrow' | 'idleGap' | 'exportError';
   /** Items involved (one, or two for an overlap). */
   itemIds?: ItemId[];
   /** Scene time it was seen at, or the [from, to] of a gap. */
@@ -151,6 +151,11 @@ export function reviewScene(session: DraftSession, input: { times?: unknown } = 
       if (runs.length) {
         const wrap = item.baseDir === 'ltr' ? '\\he{…}' : '\\en{…}';
         push({ kind: 'unwrappedText', itemIds: [item.id], message: `"${item.label || item.id}": "${runs[0]!.text}" is in the other script and not wrapped in ${wrap}, so it may come out in the wrong order.` });
+      }
+      const arrows = findBackwardArrows(item.raw, item.baseDir ?? 'rtl');
+      if (arrows.length) {
+        const { command, replacement } = arrows[0]!;
+        push({ kind: 'backwardArrow', itemIds: [item.id], message: `"${item.label || item.id}": ${command} stands alone between right-to-left words, so it points back at what came before; use ${replacement}.` });
       }
     }
   }
