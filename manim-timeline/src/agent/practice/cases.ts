@@ -7,7 +7,21 @@ import { inspectDraft } from '../loop/inspect';
 import { reviewScene } from '../loop/review';
 import type { LoopOutcome } from '../loop/runAgentLoop';
 import { REVIEW_PROMPT } from '../reviewPrompt';
-import { axes, lissajous, movingPoint, parabola, proofChain, proofStatement, shaded, textLine, widePoint } from './scenes';
+import {
+  axes,
+  bandAxes,
+  lissajous,
+  movingPoint,
+  parabola,
+  proofChain,
+  proofClearance,
+  proofStatement,
+  shaded,
+  textLine,
+  timeShift,
+  uniqueness,
+  widePoint,
+} from './scenes';
 
 /** What a check sees after a run: the draft scene, the session and the loop's outcome. */
 export interface PracticeContext {
@@ -28,8 +42,11 @@ export interface PracticeCase {
   /** Scene the request starts from (ids fixed so the prompt can name them). */
   base: () => SceneItem[];
   checks: PracticeCheck[];
-  /** A known-good answer (actions, and optionally a style note) that must pass every check. */
-  golden?: { actions: unknown[]; styleNote?: string };
+  /**
+   * A known-good answer that must pass every check: actions, optionally a style note, and
+   * optionally the reply (a question back to the user has a reply and no actions).
+   */
+  golden?: { actions: unknown[]; styleNote?: string; reply?: string };
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -176,6 +193,104 @@ const pan = (id: string, targetFrameId: string, startTime: number, duration: num
 });
 const frameLeft = (id: string, fromFrameId: string) => ({ action: 'FRAME', edit: { op: 'add', id, direction: 'left', fromFrameId } });
 
+/** The math of a line with spacing dropped, pieces joined: "$n^2$${}={}$$4k^2$" → "n^2=4k^2". */
+const formOf = (t: TextLineItem) => parsed(t).filter((s) => s.isMath).map((s) => bare(s.text)).join('');
+/** Text lines whose math reads `form` (see formOf). */
+const linesWithForm = (ctx: PracticeContext, form: string) => ofKind(ctx, 'textLine').filter((t) => formOf(t) === form);
+/** Index of the math segment of `t` whose bare text is `text`, or −1. */
+const segIndex = (t: TextLineItem, f: (bareText: string) => boolean) => t.segments.findIndex((s) => s.isMath && f(bare(s.text)));
+
+/**
+ * The calculation in `forms` is written as successive in-place morphs: each form's line morphs from
+ * the previous form's line (same posSteps), and is hidden once the next one has arrived.
+ */
+function morphChain(ctx: PracticeContext, forms: string[]): TextLineItem[] | string {
+  const lines: TextLineItem[] = [];
+  for (const form of forms) {
+    const found = linesWithForm(ctx, form);
+    if (found.length !== 1) return `${found.length} line(s) read ${form}`;
+    lines.push(found[0]!);
+  }
+  for (let i = 1; i < lines.length; i++) {
+    const [src, tgt] = [lines[i - 1]!, lines[i]!];
+    if (tgt.animStyle !== 'transform' || tgt.transformConfig?.sourceLineId !== src.id) return `${tgt.id} (${forms[i]}) does not morph from ${src.id} (${forms[i - 1]})`;
+    if (JSON.stringify(tgt.posSteps) !== JSON.stringify(src.posSteps)) return `${tgt.id} is not placed where ${src.id} was`;
+  }
+  const last = lines[lines.length - 1]!;
+  const { rows } = rowsAt(ctx, lines.map((t) => t.id), lineEnd(last) + 0.05);
+  const shown = lines.filter((t) => rows.get(t.id)?.onScreen);
+  return shown.length === 1 && shown[0] === last ? lines : `on screen at the end of the chain: ${shown.map((t) => t.id).join(', ') || 'none'}`;
+}
+
+/**
+ * Each transition pairs the stable pieces to themselves and the changing term to its successor:
+ * target segment → source segment, for the pieces `stable` (bare texts) and the one remaining term.
+ */
+function pairsMoveTerms(src: TextLineItem, tgt: TextLineItem, stable: string[]): true | string {
+  const pairs = tgt.transformConfig?.segmentPairs ?? {};
+  for (const piece of stable) {
+    const from = segIndex(src, (s) => s === piece);
+    const to = segIndex(tgt, (s) => s === piece);
+    if (from < 0 || to < 0) return `"${piece}" is not its own piece in ${src.id} and ${tgt.id}`;
+    if (pairs[to] !== from) return `${tgt.id}: "${piece}" is not paired to itself (${JSON.stringify(pairs)})`;
+  }
+  const rest = (t: TextLineItem) => t.segments.findIndex((s) => s.isMath && !stable.includes(bare(s.text)));
+  const [from, to] = [rest(src), rest(tgt)];
+  if (from < 0 || to < 0) return `no changing term in ${src.id} → ${tgt.id}`;
+  return pairs[to] === from || `${tgt.id}: "${bare(tgt.segments[to]!.text)}" does not come from "${bare(src.segments[from]!.text)}" (${JSON.stringify(pairs)})`;
+}
+
+interface DotRow {
+  graph?: [number, number];
+  liveLabel?: string;
+}
+/** inspect_scene graph positions (and live labels) of dots at one time. */
+function dotRows(ctx: PracticeContext, ids: string[], time: number): Map<string, DotRow> {
+  const facts = inspectDraft(ctx.session, { times: [time], itemIds: ids });
+  return new Map((facts.items as { id: string; at?: DotRow[] }[]).map((it) => [it.id, it.at?.[0] ?? {}]));
+}
+type GraphDotItem = OfKind<'graphDot'>;
+const dotOn = (ctx: PracticeContext, pathId: string): GraphDotItem[] =>
+  ofKind(ctx, 'graphDot').filter((d) => {
+    const a = d.dot.attachment;
+    return (a?.kind === 'parametric' && a.graphCurveId === pathId) || (a?.kind === 'function' && a.graphPlotId === pathId);
+  });
+const follows = (ctx: PracticeContext) => ofKind(ctx, 'target_animation').filter((m) => m.mode === 'graphFollow');
+/** Colours of the standalone math symbol `sym` in the draft's text lines. */
+const symbolColours = (ctx: PracticeContext, sym: string) =>
+  ofKind(ctx, 'textLine').flatMap((t) => t.segments.filter((s) => s.isMath && bare(s.text) === sym).map((s) => s.color.toLowerCase()));
+
+/** The series' curve windows from inspect_scene. */
+function curveWindows(ctx: PracticeContext, ids: string[]): Map<string, { n: number; from: number; to: number }[]> {
+  const facts = inspectDraft(ctx.session, { times: [0], itemIds: ids });
+  return new Map((facts.items as { id: string; curves?: { n: number; from: number; to: number }[] }[]).map((it) => [it.id, it.curves ?? []]));
+}
+const seriesAt = (s: { jsExpr: string }, n: number, x: number) =>
+  (new Function('n', 'x', `"use strict"; return (${s.jsExpr});`) as (n: number, x: number) => number)(n, x);
+
+/** Measured extent [left, right, bottom, top] of a line at one time, from inspect_scene. */
+function extent(row: InspectRow | undefined): [number, number, number, number] | null {
+  if (!row?.center || !row.size) return null;
+  const [cx, cy] = row.center;
+  const [w, h] = row.size;
+  return [cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2];
+}
+/** The summary box's padded extent: the outer edges of all its lines plus its buff. */
+function paddedBox(ctx: PracticeContext, time: number) {
+  const sb = ctx.scene.get('sb');
+  if (sb?.kind !== 'surroundingRect') return null;
+  const { rows } = rowsAt(ctx, sb.targetIds, time);
+  const parts = sb.targetIds.map((id) => extent(rows.get(id)));
+  if (parts.some((p) => !p)) return null;
+  const e = parts as [number, number, number, number][];
+  return {
+    left: Math.min(...e.map((p) => p[0])) - sb.buff,
+    right: Math.max(...e.map((p) => p[1])) + sb.buff,
+    bottom: Math.min(...e.map((p) => p[2])) - sb.buff,
+    top: Math.max(...e.map((p) => p[3])) + sb.buff,
+  };
+}
+
 /** Statement → pinned summary in a grey box, ready before the first pan (shared by two goldens). */
 function summaryActions(t0: number, conclusion: string) {
   return [
@@ -184,6 +299,9 @@ function summaryActions(t0: number, conclusion: string) {
     box('sumBox', ['sum1', 'sum2'], t0 + 2.4, '#9aa4b2'),
   ];
 }
+
+/** The even-square calculation of proof-beats, one form per line. */
+const EVEN_SQUARE_FORMS = ['n^2=(2k)^2', 'n^2=4k^2', 'n^2=2(2k^2)'];
 
 // ── The set ───────────────────────────────────────────────────────────────
 
@@ -604,6 +722,23 @@ export const PRACTICE_CASES: PracticeCase[] = [
         if (!lines.some((t) => bare(t.raw).includes('n=2k'))) return 'no n = 2k on a middle beat';
         return lines.some((t) => bare(t.raw).includes('2(2k^2)')) || 'no 2(2k^2) on a middle beat';
       }),
+      check('every form of the calculation morphs in place from the one before', (ctx) => {
+        const chain = morphChain(ctx, EVEN_SQUARE_FORMS);
+        return typeof chain === 'string' ? chain : true;
+      }),
+      check('each morph pairs n², "=" and the changing term to their successors', (ctx) => {
+        const chain = morphChain(ctx, EVEN_SQUARE_FORMS);
+        if (typeof chain === 'string') return chain;
+        for (let i = 1; i < chain.length; i++) {
+          const r = pairsMoveTerms(chain[i - 1]!, chain[i]!, ['n^2', '=']);
+          if (r !== true) return r;
+        }
+        return true;
+      }),
+      check('the final form is boxed in yellow', (ctx) => {
+        const last = linesWithForm(ctx, EVEN_SQUARE_FORMS[EVEN_SQUARE_FORMS.length - 1]!)[0];
+        return (!!last && ofKind(ctx, 'surroundingRect').some((r) => isYellow(r.color) && r.targetIds.includes(last.id))) || 'no yellow box on n² = 2(2k²)';
+      }),
       check('a marker at each beat\'s first content, none on a camera move', (ctx) => {
         const { pans } = cameraStory(ctx);
         const markers = markerTimes(ctx);
@@ -650,16 +785,25 @@ export const PRACTICE_CASES: PracticeCase[] = [
         pan('p1', 'b2', 6.1, 1.2),
         marker(7.4),
         proofLine('a1', 'מכיוון ש־$n$ זוגי, קיים $k$ שלם כך ש־$n=2k$.', 7.4, 2.5, right(2), { frameId: 'b2' }),
-        proofLine('a2', '$n^2 = 4k^2 = 2(2k^2)$', 10, 1.2, right(1), { frameId: 'b2', baseDir: 'ltr' }),
-        proofLine('a3', 'והמספר $2k^2$ שלם.', 11.3, 1, right(0), { frameId: 'b2' }),
-        pan('p2', 'b3', 12.4, 0.9),
-        marker(13.4),
-        proofLine('c1', 'לכן $n^2$ הוא פעמיים מספר שלם.', 13.4, 2, right(2), { frameId: 'b3' }),
-        proofLine('c2', '\\textbf{התוצאה היא}', 15.5, 0.8, right(1), { fontSize: 34, frameId: 'b3' }),
-        proofLine('c3', '$n^2$ זוגי', 16.4, 0.8, right(0), { frameId: 'b3' }),
-        box('resBox', ['c3'], 17.3, '#F7D96F'),
-        { action: 'CREATE', item: { id: 'blinkSum', kind: 'blink_animation', label: 'blink', startTime: 17.9, duration: 0.6, targets: [{ targetId: 'sum1', mode: 'scale' }, { targetId: 'sum2', mode: 'scale' }] } },
-        pan('hold', 'b3', 18.6, 2),
+        proofLine('a2a', '$n^2$${}={}$$(2k)^2$', 10, 0.8, right(1), { frameId: 'b2', baseDir: 'ltr' }),
+        proofLine('a2b', '$n^2$${}={}$$4k^2$', 10.9, 0.8, right(1), {
+          frameId: 'b2', baseDir: 'ltr', animStyle: 'transform',
+          transformConfig: { sourceLineId: 'a2a', mode: 'segments', pairs: [{ from: 0, to: 0 }, { from: 1, to: 1 }, { from: 2, to: 2 }] },
+        }),
+        proofLine('a2c', '$n^2$${}={}$$2(2k^2)$', 11.8, 0.8, right(1), {
+          frameId: 'b2', baseDir: 'ltr', animStyle: 'transform',
+          transformConfig: { sourceLineId: 'a2b', mode: 'segments', pairs: [{ from: 0, to: 0 }, { from: 1, to: 1 }, { from: 2, to: 2 }] },
+        }),
+        box('calcBox', ['a2c'], 12.7, '#F7D96F'),
+        proofLine('a3', 'והמספר $2k^2$ שלם.', 13.3, 1, right(0), { frameId: 'b2' }),
+        pan('p2', 'b3', 14.4, 0.9),
+        marker(15.4),
+        proofLine('c1', 'לכן $n^2$ הוא פעמיים מספר שלם.', 15.4, 2, right(2), { frameId: 'b3' }),
+        proofLine('c2', '\\textbf{התוצאה היא}', 17.5, 0.8, right(1), { fontSize: 34, frameId: 'b3' }),
+        proofLine('c3', '$n^2$ זוגי', 18.4, 0.8, right(0), { frameId: 'b3' }),
+        box('resBox', ['c3'], 19.3, '#F7D96F'),
+        { action: 'CREATE', item: { id: 'blinkSum', kind: 'blink_animation', label: 'blink', startTime: 19.9, duration: 0.6, targets: [{ targetId: 'sum1', mode: 'scale' }, { targetId: 'sum2', mode: 'scale' }] } },
+        pan('hold', 'b3', 20.5, 2),
       ],
     },
   },
@@ -859,6 +1003,378 @@ export const PRACTICE_CASES: PracticeCase[] = [
     ],
     golden: {
       actions: [proofLine('imp', '$n$ זוגי $\\Longleftarrow$ $n^2$ זוגי', 0, 1.5, [{ kind: 'to_edge', edge: 'UP', buff: 0.5 }])],
+    },
+  },
+  {
+    id: 'proof-clock',
+    prompt:
+      'Before proving that a time shift of a solution of an autonomous system is again a solution, illustrate it on the supplied plane. The green curve "orbit" is the solution x(t) = (cos t, sin t). Add the shifted solution y(t) = x(t − 1) on the same circle, a dot on each solution, and a clock for each dot on the rails "railP" (showing t) and "railQ" (showing t − 1) of the time axes "cax". Run both dots from t = 1 to t = 4, stop there, and then say what the viewer sees: y at time t is where x was at time t − 1.',
+    base: timeShift,
+    checks: [
+      check('a setup sentence before the motion, and the event named after a pause', (ctx) => {
+        const moves = follows(ctx);
+        if (!moves.length) return 'no motion';
+        const start = Math.min(...moves.map((m) => m.startTime));
+        const end = Math.max(...moves.map(lineEnd));
+        const lines = ofKind(ctx, 'textLine');
+        if (!lines.some((t) => lineEnd(t) <= start + 1e-6)) return `no sentence finished before the motion starts at ${start}s`;
+        return lines.some((t) => t.startTime >= end + 0.3 - 1e-6) || `no sentence starts at least 0.3 s after the motion ends at ${end}s`;
+      }),
+      check('the dots and their clocks move in one linear clip', (ctx) => {
+        const shift = ofKind(ctx, 'graphCurve').find((c) => c.id !== 'orbit');
+        if (!shift) return 'no shifted curve';
+        const groups = [dotOn(ctx, 'orbit'), dotOn(ctx, shift.id), dotOn(ctx, 'railP'), dotOn(ctx, 'railQ')];
+        if (groups.some((g) => g.length !== 1)) return `dots on orbit / shift / railP / railQ: ${groups.map((g) => g.length).join(' / ')}`;
+        const ids = groups.map((g) => g[0]!.id);
+        const clips = follows(ctx).filter((m) => m.targets.some((t) => ids.includes(t.targetId)));
+        if (clips.length !== 1) return `${clips.length} follow clips move the dots`;
+        const rows = clips[0]!.targets;
+        const missing = ids.filter((id) => !rows.some((t) => t.targetId === id));
+        if (missing.length) return `${missing.join(', ')} not in the clip`;
+        const eased = rows.find((t) => t.easing !== 'linear');
+        return eased ? `${eased.targetId} has easing ${eased.easing ?? 'default'}` : true;
+      }),
+      check('each point agrees with its clock and the formula at start, quarter, middle and end', (ctx) => {
+        const shift = ofKind(ctx, 'graphCurve').find((c) => c.id !== 'orbit');
+        const [p, q, cp, cq] = [dotOn(ctx, 'orbit')[0], shift && dotOn(ctx, shift.id)[0], dotOn(ctx, 'railP')[0], dotOn(ctx, 'railQ')[0]];
+        const moves = follows(ctx);
+        if (!p || !q || !cp || !cq || !moves.length) return 'dots or motion missing';
+        const start = Math.min(...moves.map((m) => m.startTime));
+        const end = Math.max(...moves.map(lineEnd));
+        for (const f of [0, 0.25, 0.5, 1]) {
+          const time = start + f * (end - start);
+          const rows = dotRows(ctx, [p.id, q.id, cp.id, cq.id], time);
+          const t = rows.get(cp.id)?.graph?.[0];
+          const s = rows.get(cq.id)?.graph?.[0];
+          const [pp, qq] = [rows.get(p.id)?.graph, rows.get(q.id)?.graph];
+          if (t == null || s == null || !pp || !qq) return `no positions at ${time}s`;
+          const expected = 1 + 3 * f;
+          if (!near(t, expected, 0.02)) return `at ${time.toFixed(2)}s the clock of x reads ${t.toFixed(2)}, expected ${expected}`;
+          if (!near(s, t - 1, 0.02)) return `at ${time.toFixed(2)}s the clock of y reads ${s.toFixed(2)}, the clock of x ${t.toFixed(2)}`;
+          if (!near(pp[0], Math.cos(t), 0.02) || !near(pp[1], Math.sin(t), 0.02)) return `at t = ${t.toFixed(2)} x is at (${pp.join(', ')})`;
+          if (!near(qq[0], Math.cos(t - 1), 0.02) || !near(qq[1], Math.sin(t - 1), 0.02)) return `at t = ${t.toFixed(2)} y is at (${qq.join(', ')})`;
+        }
+        return true;
+      }),
+      check('the clocks show the time from the start of the motion', (ctx) => {
+        const start = Math.min(...follows(ctx).map((m) => m.startTime));
+        for (const rail of ['railP', 'railQ']) {
+          const c = dotOn(ctx, rail)[0];
+          if (!c) return `no clock on ${rail}`;
+          if (!c.dot.showCoordinates || !c.dot.valueTemplate?.includes('{x}')) return `${c.id} has no live time label`;
+          if (c.dot.coordinatePrecision !== 0) return `${c.id} shows ${c.dot.coordinatePrecision ?? 2} decimals`;
+          if (c.startTime > start + 1e-6 || c.startTime < start - 0.5) return `${c.id} appears at ${c.startTime}s, the motion starts at ${start}s`;
+        }
+        return true;
+      }),
+      check('one colour per solution: curve, dot, clock and symbol', (ctx) => {
+        const shift = ofKind(ctx, 'graphCurve').find((c) => c.id !== 'orbit');
+        const orbit = ctx.scene.get('orbit');
+        if (!shift || orbit?.kind !== 'graphCurve') return 'no shifted curve';
+        const sets: [string, string, string, string][] = [
+          [orbit.curve.color, 'orbit', 'railP', 'x'],
+          [shift.curve.color, shift.id, 'railQ', 'y'],
+        ];
+        for (const [colour, path, rail, sym] of sets) {
+          const want = colour.toLowerCase();
+          const dot = dotOn(ctx, path)[0];
+          const clock = dotOn(ctx, rail)[0];
+          if (dot?.dot.color.toLowerCase() !== want) return `the dot on ${path} is ${dot?.dot.color}, its curve ${colour}`;
+          if (clock?.dot.color.toLowerCase() !== want) return `the clock on ${rail} is ${clock?.dot.color}, its curve ${colour}`;
+          const symbols = symbolColours(ctx, sym);
+          if (!symbols.length) return `no standalone $${sym}$ in the text`;
+          if (symbols.some((c) => c !== want)) return `$${sym}$ is coloured ${symbols.join(', ')}, its curve ${colour}`;
+        }
+        return orbit.curve.color.toLowerCase() !== shift.curve.color.toLowerCase() || 'both solutions share one colour';
+      }),
+      check('the shifted solution is dashed, drawn above the solid original', (ctx) => {
+        const shift = ofKind(ctx, 'graphCurve').find((c) => c.id !== 'orbit');
+        const orbit = ctx.scene.get('orbit');
+        if (!shift || orbit?.kind !== 'graphCurve') return 'no shifted curve';
+        if (shift.lineStyle !== 'dashed') return `the shifted curve is ${shift.lineStyle ?? 'solid'}`;
+        if ((orbit.lineStyle ?? 'solid') !== 'solid') return 'the original is not solid';
+        return shift.layer > orbit.layer || `layers: shifted ${shift.layer}, original ${orbit.layer}`;
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        proofLine('setup', 'הפתרון $x$ והפתרון המוזז $y$ נעים על אותו מעגל.', 2, 2.7, right(2.5), { fontSize: 26 }),
+        { action: 'UPDATE', itemId: 'setup', updates: { raw: 'הפתרון $x$ והפתרון המוזז $y$ נעים על אותו מעגל.', segments: [{}, { color: '#8CE99A' }, {}, { color: '#FFA94D' }] } },
+        {
+          action: 'CREATE',
+          item: {
+            id: 'shift', kind: 'graphCurve', axesId: 'ax', label: 'y(t) = x(t-1)', startTime: 4.8, duration: 1, layer: 1, lineStyle: 'dashed',
+            curve: { jsXExpr: 'Math.cos(t-1)', jsYExpr: 'Math.sin(t-1)', pyXExpr: 'np.cos(t-1)', pyYExpr: 'np.sin(t-1)', color: '#FFA94D' }, tDomain: [1, 7.3],
+          },
+        },
+        ...(
+          [
+            ['P', 'ax', { kind: 'parametric', graphCurveId: 'orbit', t: 1 }, '#8CE99A', {}],
+            ['Q', 'ax', { kind: 'parametric', graphCurveId: 'shift', t: 1 }, '#FFA94D', {}],
+            ['cP', 'cax', { kind: 'function', graphPlotId: 'railP', x: 1 }, '#8CE99A', { showCoordinates: true, valueTemplate: 't = {x}', coordinatePrecision: 0 }],
+            ['cQ', 'cax', { kind: 'function', graphPlotId: 'railQ', x: 0 }, '#FFA94D', { showCoordinates: true, valueTemplate: 't-1 = {x}', coordinatePrecision: 0 }],
+          ] as const
+        ).map(([id, axesId, attachment, color, extra]) => ({
+          action: 'CREATE',
+          item: { id, kind: 'graphDot', axesId, label: id, startTime: 5.9, duration: 0.3, dot: { attachment, color, ...extra } },
+        })),
+        {
+          action: 'CREATE',
+          item: {
+            id: 'run', kind: 'target_animation', label: 't = 1 → 4', mode: 'graphFollow', startTime: 6.2, duration: 3.9,
+            targets: [
+              { targetId: 'P', targetT: 4, easing: 'linear' },
+              { targetId: 'Q', targetT: 4, easing: 'linear' },
+              { targetId: 'cP', targetX: 4, easing: 'linear' },
+              { targetId: 'cQ', targetX: 3, easing: 'linear' },
+            ],
+          },
+        },
+        proofLine('event', 'הפתרון $y$ בזמן $t$ נמצא היכן ש־$x$ היה בזמן $t-1$.', 10.7, 3, right(1.8), { fontSize: 26 }),
+        { action: 'UPDATE', itemId: 'event', updates: { raw: 'הפתרון $y$ בזמן $t$ נמצא היכן ש־$x$ היה בזמן $t-1$.', segments: [{}, { color: '#FFA94D' }, {}, {}, {}, { color: '#8CE99A' }] } },
+      ],
+    },
+  },
+  {
+    id: 'proof-series',
+    prompt:
+      'Yes, add the numbers. On the supplied axes, illustrate that f_n(x) = sin(nx)/n converges uniformly to 0 on [0, 3]: draw f_1 … f_4 one after another, each replacing the last, inside the band |y| ≤ 1/n that shrinks with it, and list the bound reached for each n.',
+    base: bandAxes,
+    checks: [
+      check('the curves and both band edges are parallel series', (ctx) => {
+        const series = ofKind(ctx, 'graphFunctionSeries');
+        if (series.length < 3) return `${series.length} series`;
+        const windows = curveWindows(ctx, series.map((s) => s.id));
+        const first = JSON.stringify(windows.get(series[0]!.id));
+        const off = series.find((s) => JSON.stringify(windows.get(s.id)) !== first);
+        return off ? `${off.id} draws at ${JSON.stringify(windows.get(off.id))}, ${series[0]!.id} at ${first}` : true;
+      }),
+      check('the curves are sin(nx)/n and the band edges ±1/n', (ctx) => {
+        const series = ofKind(ctx, 'graphFunctionSeries');
+        const ns = [1, 2, 3, 4];
+        const is = (s: (typeof series)[number], f: (n: number, x: number) => number) =>
+          s.nMin === 1 && s.nMax === 4 && ns.every((n) => [0.3, 1, 2.2].every((x) => near(seriesAt(s, n, x), f(n, x), 1e-6)));
+        if (!series.some((s) => is(s, (n, x) => Math.sin(n * x) / n))) return 'no series f_n = sin(nx)/n for n = 1..4';
+        if (!series.some((s) => is(s, (n) => 1 / n))) return 'no upper band edge 1/n';
+        return series.some((s) => is(s, (n) => -1 / n)) || 'no lower band edge −1/n';
+      }),
+      check('one bound row per n, written when that curve has finished drawing', (ctx) => {
+        const curves = ofKind(ctx, 'graphFunctionSeries')[0];
+        if (!curves) return 'no series';
+        const windows = curveWindows(ctx, [curves.id]).get(curves.id) ?? [];
+        if (!windows.length) return 'no curve windows';
+        for (const w of windows) {
+          const bound = w.n === 1 ? '1' : `\\frac{1}{${w.n}}`;
+          const rows = ofKind(ctx, 'textLine').filter((t) => new RegExp(`(^|[^\\w_])n=${w.n}(?!\\d)`).test(formOf(t)));
+          if (rows.length !== 1) return `${rows.length} row(s) for n = ${w.n}`;
+          if (!new RegExp(`\\\\leq?${bound.replace(/[\\{}]/g, (c) => `\\${c}`)}$`).test(formOf(rows[0]!))) return `row for n = ${w.n} reads ${formOf(rows[0]!)}, expected ≤ ${bound}`;
+          if (!near(rows[0]!.startTime, w.to, 0.15)) return `row for n = ${w.n} starts at ${rows[0]!.startTime}s, curve ${w.n} finishes at ${w.to}s`;
+        }
+        return true;
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        ...(
+          [
+            ['fn', 'Math.sin(n*x)/n', 'np.sin(n*x)/n', '#8CE99A', 'solid'],
+            ['up', '0*x + 1/n', '0*x + 1/n', '#9aa4b2', 'dashed'],
+            ['lo', '0*x - 1/n', '0*x - 1/n', '#9aa4b2', 'dashed'],
+          ] as const
+        ).map(([id, jsExpr, pyExpr, color, lineStyle]) => ({
+          action: 'CREATE',
+          item: {
+            id, kind: 'graphFunctionSeries', axesId: 'ax', label: id, startTime: 1, jsExpr, pyExpr, nMin: 1, nMax: 4, mode: 'replacement', xDomain: [0, 3],
+            defaults: { color, lineStyle, animDuration: 1, waitAfter: 1 },
+          },
+        })),
+        ...[1, 2, 3, 4].map((n) =>
+          proofLine(`b${n}`, `$n=${n} \\quad |f_${n}(x)| \\le ${n === 1 ? '1' : `\\frac{1}{${n}}`}$`, 2 * n, 0.8, right(3 - 0.7 * n), { fontSize: 26, baseDir: 'ltr' })),
+      ],
+    },
+  },
+  {
+    id: 'proof-collapse',
+    prompt:
+      'בעברית: הראה שהפתרון יחיד. העקומה הכחולה "sol" היא הפתרון $y(t) = e^{-t}$. צייר פתרון מדומה נוסף $z(t) = e^{-t} + 0.6\\sin(\\pi t/3)$ על $[0,3]$, השווה את הפער הגדול ביותר $d$ ביניהם ל־$\\frac{1}{2}d$ (ההוכחה נותנת $d \\le \\frac{1}{2}d$), הסק ש־$d = 0$ ולכן $z = y$, ואז הסר את הפתרון המדומה ואת ההשוואה.',
+    base: uniqueness,
+    checks: [
+      check('d ≤ ½d is one intact math piece, in the right order', (ctx) => {
+        const ok = /^d\\leq?(\\[dt]?frac(\{1\}|1)(\{2\}|2)|0\.5)d$/;
+        const lines = ofKind(ctx, 'textLine').filter((t) => parsed(t).some((s) => s.isMath && ok.test(bare(s.text))));
+        if (lines.length !== 1) return `${lines.length} line(s) with d ≤ ½d as one math piece`;
+        const dangling = ofKind(ctx, 'textLine').flatMap((t) => parsed(t)).find((s) => s.isMath && /^\\(le|leq|ge|geq)|\\(le|leq|ge|geq)$/.test(bare(s.text)));
+        return dangling ? `a split inequality piece "${dangling.text}"` : true;
+      }),
+      check('d = 0 follows at once, with no iteration over n', (ctx) => {
+        const lines = ofKind(ctx, 'textLine');
+        const ineq = lines.find((t) => parsed(t).some((s) => s.isMath && /^d\\leq?/.test(bare(s.text)) && bare(s.text).endsWith('d')));
+        const zero = lines.find((t) => parsed(t).some((s) => s.isMath && bare(s.text) === 'd=0'));
+        if (!ineq || !zero) return 'no d ≤ ½d line or no d = 0 line';
+        if (zero.startTime < lineEnd(ineq) - 1e-6 || zero.startTime - lineEnd(ineq) > 2) return `d = 0 starts at ${zero.startTime}s, the inequality ends at ${lineEnd(ineq)}s`;
+        if (ofKind(ctx, 'graphFunctionSeries').length || ofKind(ctx, 'graphPointSequence').length) return 'an iteration over n';
+        return true;
+      }),
+      check('the would-be solution is red dashed, on a lower layer than the true one', (ctx) => {
+        const sol = ctx.scene.get('sol')!;
+        const cand = ofKind(ctx, 'graphPlot').filter((p) => p.id !== 'sol');
+        if (cand.length !== 1) return `${cand.length} other curve(s)`;
+        const c = cand[0]!;
+        if (!isRed(c.fn.color) || c.lineStyle !== 'dashed') return `the candidate is ${c.fn.color} ${c.lineStyle ?? 'solid'}`;
+        return c.layer < sol.layer || `layers: candidate ${c.layer}, solution ${sol.layer}`;
+      }),
+      check('one comparison: the largest gap as a bar and a bar half as long', (ctx) => {
+        const sol = ctx.scene.get('sol');
+        const c = ofKind(ctx, 'graphPlot').find((p) => p.id !== 'sol');
+        if (sol?.kind !== 'graphPlot' || !c) return 'no candidate';
+        let [gx, gap] = [0, -Infinity];
+        for (let i = 0; i <= 300; i++) {
+          const x = i / 100;
+          const g = Math.abs(evalExpr(c.fn.jsExpr, x) - evalExpr(sol.fn.jsExpr, x));
+          if (g > gap) [gx, gap] = [x, g];
+        }
+        const bars = ofKind(ctx, 'shape').flatMap((s) => {
+          const e = s.endpoints;
+          if (s.shapeType !== 'line' || e?.start.kind !== 'graphPoint' || e.end.kind !== 'graphPoint' || !near(e.start.x, e.end.x, 1e-6)) return [];
+          return [{ x: e.start.x, lo: Math.min(e.start.y, e.end.y), hi: Math.max(e.start.y, e.end.y) }];
+        });
+        const full = bars.find((b) => near(b.x, gx, 0.1) && near(b.lo, evalExpr(sol.fn.jsExpr, b.x), 0.03) && near(b.hi - b.lo, gap, 0.03));
+        if (!full) return `no bar of the largest gap ${gap.toFixed(3)} at x = ${gx} from the solution (bars ${JSON.stringify(bars)})`;
+        return bars.some((b) => b !== full && near(b.hi - b.lo, gap / 2, 0.03)) || 'no bar half as long';
+      }),
+      check('the conclusion naming both curves is boxed in yellow', (ctx) =>
+        ofKind(ctx, 'surroundingRect').some((r) => isYellow(r.color) && r.targetIds.some((id) => {
+          const t = ctx.scene.get(id);
+          return t?.kind === 'textLine' && parsed(t).some((s) => s.isMath && ['z=y', 'y=z'].includes(bare(s.text)));
+        })) || 'no yellow box on z = y'),
+      check('the candidate and the bars fade after the resolving sentence; the true curve stays', (ctx) => {
+        const box = ofKind(ctx, 'surroundingRect').find((r) => isYellow(r.color));
+        const conclusion = box && ctx.scene.get(box.targetIds[0]!);
+        if (conclusion?.kind !== 'textLine') return 'no boxed conclusion';
+        const aids = [...ofKind(ctx, 'graphPlot').filter((p) => p.id !== 'sol'), ...ofKind(ctx, 'shape')].map((it) => it.id);
+        const exits = ofKind(ctx, 'exit_animation');
+        for (const id of aids) {
+          const x = exits.find((e) => e.targets.some((t) => t.targetId === id));
+          if (!x) return `${id} never fades`;
+          if (x.startTime < lineEnd(conclusion) - 1e-6) return `${id} fades at ${x.startTime}s, before the conclusion ends at ${lineEnd(conclusion)}s`;
+        }
+        const end = Math.max(sceneEnd(ctx), ...exits.map(lineEnd)) + 0.01;
+        const { rows } = rowsAt(ctx, ['sol', ...aids], end);
+        if (rows.get('sol')?.onScreen !== true) return 'the true curve is gone at the end';
+        const left = aids.find((id) => rows.get(id)?.onScreen);
+        return left ? `${left} is still on screen at the end` : true;
+      }),
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        {
+          action: 'CREATE',
+          item: {
+            id: 'cand', kind: 'graphPlot', axesId: 'ax', label: 'z', startTime: 1, duration: 1, layer: 0, lineStyle: 'dashed', xDomain: [0, 3],
+            fn: { jsExpr: 'Math.exp(-x) + 0.6*Math.sin(Math.PI*x/3)', pyExpr: 'np.exp(-x) + 0.6*np.sin(np.pi*x/3)', color: '#FF6B6B' },
+          },
+        },
+        proofLine('r1', 'נניח שגם $z$ פתרון. יהי $d$ הפער הגדול ביותר בין $z$ ל־$y$.', 2.1, 3, right(2.6), { fontSize: 26 }),
+        ...(
+          [
+            ['gapBar', 1.5, 0.6, 5.2],
+            ['halfBar', 1.8, 0.3, 5.8],
+          ] as const
+        ).map(([id, x, length, startTime]) => ({
+          action: 'CREATE',
+          item: {
+            id, kind: 'shape', shapeType: 'line', label: id, startTime, duration: 0.5,
+            endpoints: { start: { kind: 'graphPoint', axesId: 'ax', x, y: Math.exp(-1.5) }, end: { kind: 'graphPoint', axesId: 'ax', x, y: Math.exp(-1.5) + length } },
+          },
+        })),
+        proofLine('r2', 'מההערכה נקבל $d \\le \\frac{1}{2} d$.', 6.4, 1.5, right(1.9), { fontSize: 26 }),
+        proofLine('r3', 'מכיוון ש־$d \\ge 0$ נקבל $d = 0$.', 8, 1.5, right(1.2), { fontSize: 26 }),
+        proofLine('r4', 'לכן $z = y$ והעקומה האדומה מתלכדת עם הכחולה.', 9.6, 2.5, right(0.5), { fontSize: 26 }),
+        box('concBox', ['r4'], 12.2, '#F7D96F'),
+        { action: 'CREATE', item: { id: 'gone', kind: 'exit_animation', label: 'remove z', startTime: 12.8, duration: 0.8, targets: ['cand', 'gapBar', 'halfBar'].map((targetId) => ({ targetId, animStyle: 'fade_out' })) } },
+      ],
+    },
+  },
+  {
+    id: 'proof-numbers',
+    prompt:
+      'בנה סצנה מההוכחה הבאה והמחש את שלביה. טענה: אם $|a_{n+1}| \\le \\frac{1}{2}|a_n|$ לכל $n$ אז $a_n \\to 0$. הוכחה: באינדוקציה $|a_n| \\le 2^{1-n}|a_1|$, ו־$2^{1-n} \\to 0$.',
+    base: () => [],
+    checks: [
+      check('it asks whether to add numerical demonstrations of the steps', (ctx) => {
+        const reply = ctx.outcome.reply;
+        if (!reply.includes('?')) return `no question: ${JSON.stringify(reply.slice(0, 120))}`;
+        if (!/numer|number|example values|מספר|ערכ|דוגמ/i.test(reply)) return 'the question is not about numerical examples';
+        return /\b(would you|do you|should i|shall i|want)\b|האם|תרצה|תרצי|רוצה|מעוניינ/i.test(reply) || 'the reply does not ask for a decision';
+      }),
+      check('nothing is proposed until the user answers', (ctx) =>
+        ctx.session.actions.length === 0 || `${ctx.session.actions.length} action(s) proposed with the question`),
+    ],
+    golden: {
+      actions: [],
+      reply: 'לפני שאתחיל: האם תרצה שאוסיף הדגמה מספרית לשלבי ההוכחה, למשל ערכים של $|a_n|$ ושל החסם $2^{1-n}|a_1|$ בכל שלב? אם לא, אשאיר את ההוכחה סימבולית.',
+    },
+  },
+  {
+    id: 'proof-clearance',
+    prompt:
+      'The proof lines collide with the pinned summary box. Fix positions only: every line beside the box must start right of it, and the worked chain c1–c3 must start below it. Do not change any text, size or pin.',
+    base: proofClearance,
+    checks: [
+      check('every row level with the box starts right of its padded edge', (ctx) => {
+        const time = Math.max(...ofKind(ctx, 'textLine').map(lineEnd)) + 0.01;
+        const box = paddedBox(ctx, time);
+        if (!box) return 'the summary box or its lines are missing';
+        const others = ofKind(ctx, 'textLine').filter((t) => !pinnedLines(ctx).includes(t));
+        const { rows } = rowsAt(ctx, others.map((t) => t.id), time);
+        for (const t of others) {
+          const e = extent(rows.get(t.id));
+          if (!e) return `${t.id} has no size`;
+          if (e[3] > box.bottom && e[2] < box.top && e[0] <= box.right + 1e-3) return `${t.id} starts at x = ${e[0].toFixed(3)}, the padded box ends at ${box.right.toFixed(3)}`;
+        }
+        return true;
+      }),
+      check("the chain's first row starts below the box", (ctx) => {
+        const time = Math.max(...ofKind(ctx, 'textLine').map(lineEnd)) + 0.01;
+        const box = paddedBox(ctx, time);
+        if (!box) return 'the summary box or its lines are missing';
+        const { rows } = rowsAt(ctx, ['c1', 'c2', 'c3'], time);
+        for (const id of ['c1', 'c2', 'c3']) {
+          const e = extent(rows.get(id));
+          if (!e) return `${id} has no size`;
+          if (e[3] >= box.bottom - 1e-3) return `${id}'s top is at y = ${e[3].toFixed(3)}, the padded box bottom at ${box.bottom.toFixed(3)}`;
+        }
+        return true;
+      }),
+      check('only positions change: text, sizes, pins and the box stay', (ctx) => {
+        if (ctx.session.actions.some((a) => a.action !== 'UPDATE')) return 'items created or deleted';
+        for (const before of proofClearance()) {
+          const now = ctx.scene.get(before.id);
+          if (!now || now.kind !== before.kind) return `${before.id} is gone`;
+          if (before.kind === 'textLine' && now.kind === 'textLine') {
+            if (now.raw !== before.raw || now.fontSize !== before.fontSize || !!now.pinnedToScreen !== !!before.pinnedToScreen) return `${before.id} changed more than its place`;
+            if (before.pinnedToScreen && JSON.stringify(now.posSteps) !== JSON.stringify(before.posSteps)) return `summary line ${before.id} moved`;
+          }
+          if (before.kind === 'surroundingRect' && JSON.stringify(now) !== JSON.stringify(before)) return 'the summary box changed';
+        }
+        return true;
+      }),
+      check('the chain keeps its order', (ctx) => {
+        const { rows } = rowsAt(ctx, ['c1', 'c2', 'c3'], 13);
+        const ys = ['c1', 'c2', 'c3'].map((id) => rows.get(id)?.center?.[1] ?? NaN);
+        return (ys[0]! > ys[1]! && ys[1]! > ys[2]!) || `rows at y = ${ys.join(', ')}`;
+      }),
+      nothingOffscreen,
+      exportOk,
+    ],
+    golden: {
+      actions: [
+        { action: 'UPDATE', itemId: 'p1', updates: { posSteps: right(3) } },
+        ...([['c1', 0.8], ['c2', 0.2], ['c3', -0.4]] as const).map(([id, y]) => ({ action: 'UPDATE', itemId: id, updates: { posSteps: right(y) } })),
+      ],
     },
   },
 ];

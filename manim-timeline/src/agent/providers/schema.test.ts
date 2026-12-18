@@ -42,7 +42,7 @@ describe('text line provider schema parity', () => {
     const canonicalUpdate = actionItems.anyOf[1]!.properties.updates!.properties!;
     const geminiItem = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties.item.properties as Record<string, unknown>;
     const geminiUpdate = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties.updates.properties as Record<string, unknown>;
-    const fields = ['pinnedToScreen', 'raw', 'font', 'label', 'posSteps', 'segments', 'frameId', 'targetIds', 'buff', 'runTime', 'fontSize', 'color'];
+    const fields = ['pinnedToScreen', 'raw', 'font', 'label', 'layer', 'posSteps', 'segments', 'frameId', 'targetIds', 'buff', 'runTime', 'fontSize', 'color'];
     for (const field of fields) {
       for (const schema of [canonicalCreate, canonicalUpdate, geminiItem, geminiUpdate]) expect(schema).toHaveProperty(field);
       // Same declaration in both providers, so one cannot drift from the other.
@@ -53,6 +53,13 @@ describe('text line provider schema parity', () => {
     expect(JSON.stringify(canonicalCreate.pinnedToScreen)).toMatch(/textLine/);
     expect(canonicalUpdate.segments).toMatchObject({ type: 'array', items: { properties: { color: { type: 'string' } } } });
     expect(canonicalCreate.posSteps).toMatchObject({ items: { properties: { kind: { enum: ['to_edge', 'next_to', 'shift', 'set_x', 'set_y', 'absolute'] } } } });
+    // R25 names the drawing order and "=" alignment by segment: declared, so Gemini keeps them.
+    for (const schema of [canonicalCreate, canonicalUpdate, geminiItem, geminiUpdate]) {
+      expect(schema.layer).toMatchObject({ type: 'integer' });
+      for (const index of ['refSegmentIndex', 'selfSegmentIndex']) {
+        expect(schema.posSteps).toMatchObject({ items: { properties: { [index]: { type: 'integer' } } } });
+      }
+    }
     // Gemini stays flat: no keyword Gemini rejects anywhere in its schema.
     expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/"(oneOf|anyOf|const|additionalProperties|\$schema)"/);
   });

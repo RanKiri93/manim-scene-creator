@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAxes, defaultSceneDefaults } from '@/store/factories';
 import type { FrameDef, ItemId, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
 import { validateAgentResponse } from '../validate';
+import { RECIPES_SECTION } from '../recipes';
 import { buildSystemPrompt } from '../systemPrompt';
 import { DraftSession } from './draft';
 import { runLoopTool } from './tools';
@@ -224,11 +225,190 @@ describe('Whole proof (R25)', () => {
     expect(row('k1').center[1]).toBeCloseTo(row('c1').center[1]);
     expect(row('k2').center[1]).toBeCloseTo(row('c2').center[1]);
   });
+
+  it('reports measured clearance after a pan: the box spans all its lines, rows beside it and the chain below it', async () => {
+    const s = session();
+    expect(
+      s.propose([
+        { action: 'FRAME', edit: { op: 'add', id: 'b2', direction: 'left', fromFrameId: 'home' } },
+        line('s1', '\\textbf{טענה:} $f$ רציפה', { frameId: 'home', pinnedToScreen: true, posSteps: at(3) }),
+        line('s2', '$\\Longleftarrow$ קיימת נקודה שבה $f$ מקבלת מקסימום', { frameId: 'home', pinnedToScreen: true, posSteps: at(2.4) }),
+        rect('sb', ['s1', 's2']),
+        { action: 'CREATE', item: { id: 'cam', kind: 'camera_move', label: 'pan', startTime: 2, duration: 1, targetMode: 'frame', targetFrameId: 'b2' } },
+        line('wide', 'שורה ארוכה מאוד ליד התיבה', { frameId: 'b2', startTime: 3, posSteps: at(2.7, 'RIGHT') }),
+        line('fits', 'שורה קצרה ליד התיבה', { frameId: 'b2', startTime: 3, posSteps: at(2.1, 'RIGHT') }),
+        line('c1', '$g(x) \\le K$', { frameId: 'b2', startTime: 4, baseDir: 'ltr', posSteps: at(1.6, 'RIGHT') }),
+      ]),
+    ).toMatchObject({ ok: true });
+    // s1 is narrow, s2 wide: the box's right edge comes from s2, not from s1 or a nominal centre.
+    const widths: Record<string, number> = { s1: 2, s2: 5, wide: 9, fits: 6, c1: 3 };
+    const facts = await inspect(s, { itemIds: ['s1', 's2', 'sb', 'wide', 'fits', 'c1'], times: [5.5] }, { measureText: async (item: TextLineItem) => measured(widths[item.id]!) });
+    const row = (id: string) => rowsOf(facts, id)[0]!;
+    const ext = (id: string) => {
+      const r = row(id);
+      return { left: r.center[0] - r.size[0] / 2, right: r.center[0] + r.size[0] / 2, bottom: r.center[1] - r.size[1] / 2, top: r.center[1] + r.size[1] / 2 };
+    };
+    expect(row('sb').pinned).toBe(true);
+    const cam = facts.camera[0].center[0];
+    expect(cam).toBeCloseTo(-14.222, 2);
+    const boxRight = Math.max(ext('s1').right, ext('s2').right) + 0.22;
+    const boxBottom = Math.min(ext('s1').bottom, ext('s2').bottom) - 0.22;
+    // Measured in the camera after the pan: left margin 0.3, widest line 5, buff 0.22.
+    expect(boxRight - cam).toBeCloseTo(-7.111 + 0.3 + 5 + 0.22, 2);
+    expect(boxBottom).toBeCloseTo(2.4 - 0.3 - 0.22, 3);
+    expect(ext('wide').left).toBeLessThan(boxRight); // clips the box: move it
+    expect(ext('fits').left).toBeGreaterThan(boxRight);
+    // The chain row's centre is below the box's padded bottom but its top is not.
+    expect(row('c1').center[1]).toBeLessThan(boxBottom);
+    expect(ext('c1').top).toBeGreaterThan(boxBottom);
+  });
+
+  it('lines tags up from the row that reaches farthest left, even when it is narrower', async () => {
+    const s = session();
+    const tag = (id: string, raw: string, y: number) => line(id, raw, { fontSize: 22, posSteps: [{ kind: 'next_to', refKind: 'line', refId: 'c2', dir: 'LEFT', buff: 0.55 }, { kind: 'set_y', y }] });
+    expect(
+      s.propose([
+        line('c1', '$n^2 = (2k)^2$', { baseDir: 'ltr', posSteps: at(1, 'RIGHT') }),
+        line('c2', '${}= 4k^2$', { baseDir: 'ltr', posSteps: [...at(0, 'RIGHT'), { kind: 'shift', dx: -2, dy: 0 }] }),
+        tag('k1', 'הצבה', 1),
+        tag('k2', 'פתיחת סוגריים', 0),
+      ]),
+    ).toMatchObject({ ok: true });
+    const widths: Record<string, number> = { c1: 4, c2: 2.5, k1: 1.5, k2: 2.5 };
+    const facts = await inspect(s, { itemIds: ['c1', 'c2', 'k1', 'k2'], times: [2] }, { measureText: async (item: TextLineItem) => measured(widths[item.id]!) });
+    const row = (id: string) => rowsOf(facts, id)[0]!;
+    const left = (id: string) => row(id).center[0] - row(id).size[0] / 2;
+    const rightEdge = (id: string) => row(id).center[0] + row(id).size[0] / 2;
+    expect(row('c2').size[0]).toBeLessThan(row('c1').size[0]);
+    expect(left('c2')).toBeLessThan(left('c1'));
+    for (const id of ['k1', 'k2']) expect(rightEdge(id)).toBeCloseTo(Math.min(left('c1'), left('c2')) - 0.55, 3);
+    expect(facts.textOverlaps).toEqual([]);
+  });
+
+  it('keeps "=" alignment by segment through normalization and export', async () => {
+    const s = session();
+    const eq = { kind: 'next_to', refKind: 'line', refId: 'c1', dir: 'DOWN', buff: 0.3, refSegmentIndex: 1, selfSegmentIndex: 0 };
+    expect(
+      s.propose([
+        line('c1', '$n^2$${}={}$$(2k)^2$', { baseDir: 'ltr', posSteps: at(1, 'RIGHT') }),
+        line('c2', '${}={}$$4k^2$', { baseDir: 'ltr', startTime: 1, posSteps: [eq] }),
+      ]),
+    ).toMatchObject({ ok: true });
+    expect((s.scene().get('c2') as TextLineItem).posSteps[0]).toMatchObject({ kind: 'next_to', refId: 'c1', refSegmentIndex: 1, selfSegmentIndex: 0 });
+    const out = await runLoopTool({ id: 'x', name: 'check_export', input: {} }, s, {});
+    expect(out.result.isError).toBeFalsy();
+  });
+
+  it('inspects a morph that keeps n, "=" and moves the term while \\lim fades', async () => {
+    const s = session();
+    expect(
+      s.propose([
+        line('f1', "$f'(x)$${}={}$$\\lim_{h \\to 0}$$(2x+h)$", { baseDir: 'ltr', posSteps: at(0, 'RIGHT') }),
+        line('f2', "$f'(x)$${}={}$$2x$", {
+          baseDir: 'ltr', startTime: 1.1, posSteps: at(0, 'RIGHT'), animStyle: 'transform',
+          transformConfig: { sourceLineId: 'f1', mode: 'segments', pairs: [{ from: 0, to: 0 }, { from: 1, to: 1 }, { from: 3, to: 2 }] },
+        }),
+      ]),
+    ).toMatchObject({ ok: true });
+    const facts = await inspect(s, { itemIds: ['f1', 'f2'], times: [2.5] });
+    const f2 = facts.items.find((it: { id: string }) => it.id === 'f2');
+    expect(f2.transform).toEqual({
+      from: 'f1',
+      mode: 'segments',
+      pairs: [
+        { from: 0, to: 0, text: "f'(x)" },
+        { from: 1, to: 1, text: '{}={}' },
+        { from: 3, to: 2, text: '(2x+h) → 2x' },
+      ],
+      sourceFadesOut: ['2: \\lim_{h \\to 0}'],
+      fadesIn: [],
+    });
+    expect(rowsOf(facts, 'f1')[0]).toMatchObject({ onScreen: false });
+    expect(rowsOf(facts, 'f2')[0]).toMatchObject({ onScreen: true });
+  });
 });
 
 describe('prompt', () => {
-  const r25 = (prompt: string) => prompt.slice(prompt.indexOf('R25. Build a scene'), prompt.indexOf('R25. Build a scene') + 6000).split('\nR7.')[0]!.split('`')[0]!;
+  /** The whole R25 recipe: from its heading to the end of the recipes section (it is the last recipe). */
+  const R25 = RECIPES_SECTION.slice(RECIPES_SECTION.indexOf('R25. Build a scene')).trimEnd();
+  const r25 = (prompt: string) => {
+    expect(prompt).toContain(R25);
+    return R25;
+  };
   const count = (s: string, sub: string) => s.split(sub).length - 1;
+  const loopCheck = (loop: string) => loop.slice(loop.indexOf('   - R25:')).split('\n')[0]!;
+
+  it('R25 is the last recipe, so its boundaries are the heading and the section end', () => {
+    expect(R25.length).toBeGreaterThan(6000);
+    expect(R25).toMatch(/\n {3}10\. Pace and finish: [^\n]+$/);
+    expect(R25.slice(1)).not.toMatch(/\nR\d+\. /);
+  });
+
+  it('R25 teaches consent, objects, the RTL exception, morph vs stack, collapse and clearance in both modes', () => {
+    for (const prompt of [buildSystemPrompt(''), buildSystemPrompt('', 'loop')]) {
+      const text = r25(prompt);
+      for (const phrase of [
+        // Consent before numerical demonstrations, as a question with no actions.
+        "Numerical demonstrations of proof steps (example numbers showing a bound at each stage) need the user's consent",
+        'ask whether they want them and wait — the reply is the question with no actions (in the tool loop, finish on an empty draft)',
+        'A request for an illustration alone is not consent to numbers.',
+        // Illustrate → prove, drawing under the summary.
+        'a setup sentence → the motion → a pause at the event → a sentence naming the event → then the proof beat',
+        'The drawing goes under the pinned summary on the left; proof text, tags and clocks on the right.',
+        // Colour per object; the single-colour inequality.
+        'one colour per object (a solution, a family of iterates, a cone, a band, a parameter), shared by its curve, its dot and its standalone symbol',
+        'In a Hebrew line keep a whole inequality in ONE math segment with one colour',
+        '\\en{…} is no exception',
+        // Every calculation step morphs; a justifying chain stays.
+        'show EVERY intermediate form as an in-place R14 morph from the form just before it',
+        'never morph away rows that must stay visible',
+        // Clocks and synchronised motion.
+        'Points that must stay in step move in ONE graphFollow clip',
+        'easing "linear"',
+        'the shifted one dashed on a HIGHER layer',
+        // Impossible configurations and the one-step collapse.
+        'red dashed on a strictly LOWER layer',
+        'd = 0 follows at once',
+        'not an iteration over n',
+        'exit_animation that starts after the resolving sentence has finished writing',
+        // Clearance from measured extents.
+        'the box spans the measured outer edges of ALL its lines plus its buff',
+        'the TOP of the first chain row',
+        'from the row that reaches farthest left (not necessarily the widest)',
+        'refSegmentIndex = that row\'s "=" and selfSegmentIndex = this row\'s "="',
+        'never refer to a row that starts later',
+        'Never put a comma right after a digit in Hebrew text',
+      ]) {
+        expect(text).toContain(phrase);
+      }
+      // The replaced round-1 defaults are gone.
+      expect(text).not.toContain('only when the rearrangement is the point');
+      expect(text).not.toContain('from the widest row');
+      expect(text).not.toMatch(/give each recurring key symbol its own math segment/i);
+      // R14 carries the reusable pairing detail.
+      expect(prompt).toContain('5. Pairs, every transition: pair each stable piece to itself, relation signs such as "{}={}" included');
+      expect(prompt).toContain('(\\lim, a bracket)');
+    }
+  });
+
+  it('the single R25 loop check samples motions, series, morphs, exits and clearance', () => {
+    const loop = buildSystemPrompt('', 'loop');
+    expect(count(loop, '   - R25:')).toBe(1);
+    expect(buildSystemPrompt('')).not.toContain('   - R25:');
+    const text = loopCheck(loop);
+    for (const phrase of [
+      'inspect in batches of ids',
+      "every row level with the box starts right of the box's padded right edge, the first chain row's top is below its padded bottom",
+      'each morph\'s pairs are the moves you mean and the previous form shows onScreen false',
+      'exits start after their resolving sentence',
+      'compare every point and its clock (graph, liveLabel) with the formula at its start, middle and end',
+      "for series inspect just after each n's curves window ends",
+      'at most one or two render_manim_frame checks when available',
+      'Say what you could not check',
+    ]) {
+      expect(text).toContain(phrase);
+    }
+  });
 
   it('teaches R25 once in both modes, its check only in the loop, without provenance', () => {
     const single = buildSystemPrompt('');

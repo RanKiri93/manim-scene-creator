@@ -6,6 +6,7 @@ import {
   createGraphPlot,
   createTargetAnimation,
   createSegmentStyle,
+  createSurroundingRect,
   createTextLine,
   defaultSceneDefaults,
 } from '@/store/factories';
@@ -145,6 +146,88 @@ export function proofChain(): SceneItem[] {
     t.measure = measuredStub(width);
     return t;
   });
+}
+
+/**
+ * A time-shift illustration's starting plane: axes "ax" [−1.5, 1.5]², the green orbit
+ * x(t) = (cos t, sin t) as "orbit" (t ∈ [0, 6.3]), and time axes "cax" [0, 4] × [−1, 1] with two
+ * clock rails, "railP" (y = 0.5) and "railQ" (y = −0.5), on [0, 4].
+ */
+export function timeShift(): SceneItem[] {
+  const c = createGraphCurve('ax', 0);
+  c.id = 'orbit';
+  c.label = 'x(t)';
+  c.duration = 1;
+  c.curve = { ...c.curve, jsXExpr: 'Math.cos(t)', jsYExpr: 'Math.sin(t)', pyXExpr: 'np.cos(t)', pyYExpr: 'np.sin(t)', color: '#8CE99A' };
+  c.tDomain = [0, 6.3];
+  const clockAxes = axes([0, 4], [-1, 1], 1, 0.5);
+  clockAxes.id = 'cax';
+  clockAxes.label = 'time';
+  const rail = (id: string, y: number) => {
+    const r = plot(String(y), String(y), [0, 4], id, '#94a3b8');
+    r.axesId = 'cax';
+    r.label = id;
+    return r;
+  };
+  return [axes([-1.5, 1.5], [-1.5, 1.5]), c, clockAxes, rail('railP', 0.5), rail('railQ', -0.5)];
+}
+
+/** Axes "ax" [0, 3] × [−1.2, 1.2] for a shrinking-band series. */
+export function bandAxes(): SceneItem[] {
+  return [axes([0, 3], [-1.2, 1.2], 2, 1.5)];
+}
+
+/** Axes "ax" [0, 3] × [−0.5, 1.5] with the true solution "sol" y = e^(−t) (blue, layer 1). */
+export function uniqueness(): SceneItem[] {
+  const sol = plot('Math.exp(-x)', 'np.exp(-x)', [0, 3], 'sol', '#74C0FC');
+  sol.label = 'y';
+  sol.layer = 1;
+  return [axes([0, 3], [-0.5, 1.5], 2, 2), sol];
+}
+
+/**
+ * A four-line pinned summary "s1"–"s4" (measured widths 3 / 5.2 / 4.1 / 2.6, height 0.45) in the
+ * grey box "sb" (buff 0.22), with the proof lines placed badly: "p1" (width 7) shifted left into
+ * the box's padding, "p2" (width 6) correctly beside it, and the chain "c1"–"c3" (width 3) whose
+ * first row's centre, but not its top, is below the box.
+ */
+export function proofClearance(): SceneItem[] {
+  const summary: [string, string, number, number][] = [
+    ['s1', '\\textbf{טענה:} $f$ רציפה ב־$[a,b]$', 3, 3.3],
+    ['s2', '$\\Longleftarrow$ קיימת נקודה $c$ שבה $f$ מקבלת מקסימום', 5.2, 2.75],
+    ['s3', '$\\Longleftarrow$ וקיימת נקודה $d$ שבה $f$ מקבלת מינימום', 4.1, 2.2],
+    ['s4', 'בקטע $[a,b]$', 2.6, 1.65],
+  ];
+  const pins = summary.map(([id, raw, width, y], i) => {
+    const t = parsedLine(id, raw, [{ kind: 'to_edge', edge: 'LEFT', buff: 0.3 }, { kind: 'set_y', y }], i, 1);
+    t.fontSize = 26;
+    t.pinnedToScreen = true;
+    t.measure = measuredStub(width, 0.45);
+    return t;
+  });
+  const sb = createSurroundingRect(['s1', 's2', 's3', 's4'], 4);
+  sb.id = 'sb';
+  sb.label = 'summary box';
+  sb.runTime = 0.5;
+  sb.color = '#9aa4b2';
+  sb.buff = 0.22;
+  const p1 = parsedLine('p1', 'נניח ש־$f$ אינה מקבלת את החסם העליון שלה.', [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.3 }, { kind: 'set_y', y: 3 }, { kind: 'shift', dx: -1.4, dy: 0 }], 5, 2.5);
+  p1.measure = measuredStub(7);
+  const p2 = parsedLine('p2', 'אז הפונקציה $g$ רציפה וחסומה.', [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.3 }, { kind: 'set_y', y: 2.3 }], 7.6, 2);
+  p2.measure = measuredStub(6);
+  const rows: [string, string, number][] = [
+    ['c1', '$g(x) = \\frac{1}{M - f(x)}$', 1.2],
+    ['c2', '${}\\le K$', 0.6],
+    ['c3', '$f(x) \\le M - \\frac{1}{K}$', 0],
+  ];
+  const chain = rows.map(([id, raw, y], i) => {
+    const t = textLine(id, raw, 0, 0, 9.7 + i);
+    t.baseDir = 'ltr';
+    t.posSteps = [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.3 }, { kind: 'set_y', y }];
+    t.measure = measuredStub(3);
+    return t;
+  });
+  return [...pins, sb, p1, p2, ...chain];
 }
 
 /** The parabola with a shaded area "a" under it on [0.5, 1.5]. */

@@ -348,10 +348,13 @@ Real LLM responses are noisy. The validator has two responsibilities:
 - `dot.trace` (`true` / `{ color?, width?, fadeSeconds? }` / `null`) leaves a trail; inspect reports the trail's
   `from` point and `graphLength` once the dot has moved (`lib/graphDotTrail.ts`).
 - Practice set (`practice/cases.ts`, `practice/run.ts`; runner `manim-timeline/practice/practice.run.test.ts`):
-  30 requests with starting scenes and checks that find items by kind, never by id (the last five, `proof-beats`,
-  `proof-pin`, `proof-tags`, `proof-split` and `proof-implies`, cover recipe R25 and use fixed local measure stubs).
+  35 requests with starting scenes and checks that find items by kind, never by id (the last ten, `proof-beats`,
+  `proof-pin`, `proof-tags`, `proof-split`, `proof-implies`, `proof-clock`, `proof-series`, `proof-collapse`,
+  `proof-numbers` and `proof-clearance`, cover recipe R25 and use fixed local measure stubs; `proof-beats` checks a
+  three-form in-place morph with explicit pairs; a case may carry `golden.reply`, which `goldenProvider` replays
+  through `finish` with no `propose_changes`, as `proof-numbers` does for its permission question).
   `runPracticeCase` runs the
-  same tool loop as the app (no snapshots, no measure server) and scores the checks; 27 cases have a golden
+  same tool loop as the app (no snapshots, no measure server) and scores the checks; 32 cases have a golden
   answer that must pass every check, and doing nothing must fail every case (`practice.test.ts`). Each full run
   appends provider, model, a fingerprint of the prompt and tools, and the scores to the git-ignored
   `practice/history.jsonl`; the report names cases that got worse since the last run of that model.
@@ -464,7 +467,7 @@ When `frameCtx` is absent (older callers, unit tests without frames), `frameId` 
 
 ## 8. System prompt
 
-`buildSystemPrompt(rules, mode)` = base prompt (JSON-envelope section in `single` mode, `LOOP_FORMAT_SECTION` in `loop` mode) + `RECIPES_SECTION` from `recipes.ts` (worked patterns R1–R6 and R8–R25 for multi-part requests: convergence stories, lesson slides, pointing at one term of a formula, camera beats, shaded areas, slope / vector fields, equation steps, timing to the narration, retiming, tangents and secants, Riemann sums, geometry, review, narration clean-up and, in R25, a scene built from a whole proof; the numbers are not in file order) + in loop mode `LOOP_RECIPE` (R7, check before finishing, with a check per recipe, R25's among them: beats go left with a marker each, summary lines pinned and in camera after every pan, formula order and colours, tag right edges aligned and clear) + the user's custom rules. Keep recipes to fields the validator accepts; `systemPrompt.test.ts` checks both modes.
+`buildSystemPrompt(rules, mode)` = base prompt (JSON-envelope section in `single` mode, `LOOP_FORMAT_SECTION` in `loop` mode) + `RECIPES_SECTION` from `recipes.ts` (worked patterns R1–R6 and R8–R25 for multi-part requests: convergence stories, lesson slides, pointing at one term of a formula, camera beats, shaded areas, slope / vector fields, equation steps, timing to the narration, retiming, tangents and secants, Riemann sums, geometry, review, narration clean-up and, in R25, a scene built from a whole proof; the numbers are not in file order) + in loop mode `LOOP_RECIPE` (R7, check before finishing, with a check per recipe, R25's among them: beats go left with a marker each, summary lines pinned and in camera after every pan, measured clearance of the box (all pinned lines plus padding), tags, formula order and colours, morph pairs with the previous form hidden, exits, each moving point and clock against its formula at start, middle and end and just after each n, at most one or two real frame checks, and a statement of what was not checked). R25 has ten steps: plan and ask (numerical demonstrations need the user's consent, asked with no actions), beats, summary, clearance, calculation versus justification, worked chain, colour and Hebrew, clocks, impossible configurations, pace; R14 step 5 gives the morph pairs. `schemaFragments.ts` declares `layer` (layout fragment) and `refSegmentIndex` / `selfSegmentIndex` (position steps) in the canonical and Gemini schemas + the user's custom rules. Keep recipes to fields the validator accepts; `systemPrompt.test.ts` checks both modes.
 
 `BASE_SYSTEM_PROMPT` in `systemPrompt.ts` is the single source of rules the model must obey. Any new invariant should be added there (and reinforced in a provider schema description if it lives under `item`).
 

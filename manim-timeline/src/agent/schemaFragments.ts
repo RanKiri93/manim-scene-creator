@@ -411,6 +411,8 @@ const POS_STEP_SCHEMA = {
     dir: { type: 'string', enum: DIRECTIONS, description: 'next_to: side of refId to place this item on.' },
     buff: { type: 'number', description: 'to_edge / next_to: gap in scene units (0.3 for next_to, 0.5 for to_edge unless asked).' },
     alignedEdge: { type: 'string', enum: DIRECTIONS, description: 'next_to: edge lined up with refId ("RIGHT" for Hebrew lines, "LEFT" for English); omit to centre.' },
+    refSegmentIndex: { type: 'integer', description: 'next_to a text line: align against this segment of refId (0-based, parse order), e.g. its "=" piece.' },
+    selfSegmentIndex: { type: 'integer', description: 'next_to, this item a text line: align this segment of it (0-based), e.g. its own "=" piece, so relation signs line up.' },
     dx: { type: 'number', description: 'shift: x offset.' },
     dy: { type: 'number', description: 'shift: y offset.' },
     x: { type: 'number', description: 'set_x: x in the item\'s frame.' },
@@ -421,6 +423,7 @@ const POS_STEP_SCHEMA = {
 /** Placement shared by drawable items (CREATE and UPDATE). */
 export const LAYOUT_PROPERTIES = {
   label: { type: 'string', description: 'Clip name shown in the editor (mandatory on CREATE, rule 6b).' },
+  layer: { type: 'integer', description: 'Drawing order, 0 or more (default 0): a higher layer is drawn on top of a lower one.' },
   posSteps: { type: 'array', description: 'Drawable items: layout steps applied in order (rule 2), relative to the item\'s frame.', items: POS_STEP_SCHEMA },
 } as const;
 

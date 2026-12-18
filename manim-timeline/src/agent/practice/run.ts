@@ -33,16 +33,22 @@ export function promptFingerprint(): string {
   return h.toString(16).padStart(8, '0');
 }
 
-/** Plays a case's golden answer: propose it, then finish. */
+/**
+ * Plays a case's golden answer: propose its actions, then finish with its reply ("Done." when it
+ * has none). A golden with a reply and no actions (a question back to the user) only finishes.
+ */
 export function goldenProvider(c: PracticeCase): LoopProvider {
+  const actions = c.golden?.actions ?? [];
+  const reply = c.golden?.reply ?? 'Done.';
+  const proposes = actions.length > 0 || c.golden?.reply == null;
   return {
     startConversation(): LoopConversation {
       let turn = 0;
       return {
         async next(): Promise<LoopStep> {
           turn += 1;
-          if (turn === 1) return { text: '', toolCalls: [{ id: 'g1', name: 'propose_changes', input: { actions: c.golden?.actions ?? [] } }] };
-          return { text: '', toolCalls: [{ id: 'g2', name: 'finish', input: { reply: 'Done.', ...(c.golden?.styleNote ? { styleNote: c.golden.styleNote } : {}) } }] };
+          if (turn === 1 && proposes) return { text: '', toolCalls: [{ id: 'g1', name: 'propose_changes', input: { actions } }] };
+          return { text: '', toolCalls: [{ id: 'g2', name: 'finish', input: { reply, ...(c.golden?.styleNote ? { styleNote: c.golden.styleNote } : {}) } }] };
         },
         pushToolResults() {},
       };
