@@ -7,23 +7,16 @@ steps: 30
 permissions:
   - { action: edit, resource: "*", effect: deny }
   - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
-  - { action: shell, resource: "*", effect: ask }
-  - { action: shell, resource: "git status *", effect: allow }
-  - { action: shell, resource: "git diff *", effect: allow }
-  - { action: shell, resource: "git log *", effect: allow }
-  - { action: shell, resource: "rg *", effect: allow }
-  - { action: shell, resource: "npm run build", effect: allow }
-  - { action: shell, resource: "npm run test*", effect: allow }
-  - { action: shell, resource: "npm run lint*", effect: allow }
-  - { action: shell, resource: "npx vitest*", effect: allow }
-  - { action: shell, resource: "npx tsc*", effect: allow }
-  - { action: shell, resource: "pytest*", effect: allow }
-  - { action: shell, resource: "python -c *", effect: allow }
-  - { action: shell, resource: "curl *", effect: allow }
-  - { action: shell, resource: "Invoke-RestMethod*", effect: allow }
+  - { action: shell, resource: "*", effect: allow }
   - { action: shell, resource: "git reset --hard*", effect: deny }
   - { action: shell, resource: "git checkout -- *", effect: deny }
   - { action: shell, resource: "git branch -D*", effect: deny }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: shell, resource: "git commit*", effect: deny }
+  - { action: shell, resource: "git add*", effect: deny }
+  - { action: shell, resource: "git stash*", effect: deny }
+  - { action: shell, resource: "manim *", effect: ask }
+  - { action: shell, resource: "python -m manim*", effect: ask }
   - { action: subagent, resource: "*", effect: deny }
 ---
 You are the verifier for Manim Timeline. You do not trust "Implementation notes"; you reproduce them.

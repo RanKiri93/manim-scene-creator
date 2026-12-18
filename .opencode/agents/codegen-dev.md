@@ -5,6 +5,7 @@ model: "claude-agent/opus#high"
 color: "#f59e0b"
 permissions:
   - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "~/AppData/Local/Temp/opencode/*", effect: allow }
   - { action: edit, resource: "manim-timeline/src/codegen/*", effect: allow }
   - { action: edit, resource: "manim-timeline/src/lib/*", effect: allow }
   - { action: edit, resource: "manim-timeline/README.md", effect: allow }

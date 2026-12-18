@@ -5,6 +5,7 @@ model: "claude-agent/opus#medium"
 color: "#3b82f6"
 permissions:
   - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "~/AppData/Local/Temp/opencode/*", effect: allow }
   - { action: edit, resource: "measure_server.py", effect: allow }
   - { action: edit, resource: "hebrew_*.py", effect: allow }
   - { action: edit, resource: "sidecar_main.py", effect: allow }

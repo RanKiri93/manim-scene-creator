@@ -7,11 +7,16 @@ steps: 20
 permissions:
   - { action: edit, resource: "*", effect: deny }
   - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
-  - { action: shell, resource: "*", effect: deny }
-  - { action: shell, resource: "git status *", effect: allow }
-  - { action: shell, resource: "git diff *", effect: allow }
-  - { action: shell, resource: "rg *", effect: allow }
-  - { action: shell, resource: "npm run lint*", effect: allow }
+  - { action: shell, resource: "*", effect: allow }
+  - { action: shell, resource: "git reset --hard*", effect: deny }
+  - { action: shell, resource: "git checkout -- *", effect: deny }
+  - { action: shell, resource: "git branch -D*", effect: deny }
+  - { action: shell, resource: "git push*", effect: deny }
+  - { action: shell, resource: "git commit*", effect: deny }
+  - { action: shell, resource: "git add*", effect: deny }
+  - { action: shell, resource: "git stash*", effect: deny }
+  - { action: shell, resource: "manim *", effect: ask }
+  - { action: shell, resource: "python -m manim*", effect: ask }
   - { action: subagent, resource: "*", effect: deny }
 ---
 You are the UI reviewer for Manim Timeline's editor (React 19, Tailwind v4, Konva, floating

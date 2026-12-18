@@ -5,6 +5,7 @@ model: "claude-agent/opus#medium"
 color: "#ec4899"
 permissions:
   - { action: edit, resource: "*", effect: ask }
+  - { action: edit, resource: "~/AppData/Local/Temp/opencode/*", effect: allow }
   - { action: edit, resource: "manim-timeline/src/agent/*", effect: allow }
   - { action: edit, resource: "docs/handoffs/*.md", effect: allow }
   - { action: edit, resource: "measure_server.py", effect: deny }
