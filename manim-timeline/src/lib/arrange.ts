@@ -1,6 +1,7 @@
 import { itemBoundsAt } from '@/lib/itemBounds';
 import { resolvePosition } from '@/lib/resolvePosition';
 import { isBoundShape } from '@/lib/shapeAnchors';
+import { isLockedOnStage } from '@/lib/stageLock';
 import type { SnapBox } from '@/lib/textSnap';
 import { targetAnimPreviewAccum } from '@/lib/visualPlaybackPreview';
 import type { AxesItem, ImageItem, ItemId, MatrixItem, PosStep, SceneItem, ShapeItem, TextLineItem } from '@/types/scene';
@@ -122,7 +123,9 @@ export function arrangeSelection(
   const ids = chosen.map((it) => it.id);
   const boxes = chosen.map((it) => boxAtTime(it, items, time)).filter((b): b is SnapBox => b !== null);
   let blocked: string | null = null;
-  if (new Set(chosen.map((it) => it.frameId ?? startFrameId)).size > 1) {
+  if (chosen.some(isLockedOnStage)) {
+    blocked = 'A locked object is selected. Unlock it in the item list to move it.';
+  } else if (new Set(chosen.map((it) => it.frameId ?? startFrameId)).size > 1) {
     blocked = 'These objects are in different frames.';
   } else if (boxes.length < chosen.length) {
     blocked = 'Some text has no measured size yet. Check that the measure server is running.';

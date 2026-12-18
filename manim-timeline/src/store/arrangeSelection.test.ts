@@ -48,6 +48,18 @@ describe('arranging the selection', () => {
     expect(xs()).toEqual([0.3, 3.3]);
   });
 
+  it('leaves a locked object where it is: arrows move the rest, Align is refused', () => {
+    useSceneStore.getState().updateItem('a', { locked: true });
+    useSceneStore.temporal.getState().clear();
+    expect(nudgeSelected(0.5, 0, 1000)).toBe(true);
+    expect(xs()).toEqual([0, 3.5]);
+    expect(arrangeSelected('left')).toBe(false);
+    expect(xs()).toEqual([0, 3.5]);
+    useSceneStore.getState().select('a');
+    expect(nudgeSelected(0.5, 0, 9000)).toBe(false);
+    expect(xs()).toEqual([0, 3.5]);
+  });
+
   it('does nothing with nothing selected', () => {
     useSceneStore.getState().clearSelection();
     expect(nudgeSelected(0.1, 0)).toBe(false);

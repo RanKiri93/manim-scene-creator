@@ -165,6 +165,7 @@ export default function MatrixNode({
     itemId: item.id,
     posSteps: item.posSteps,
     canvasToManim,
+    locked: item.locked === true,
   });
   const posX = (resolvedX / FRAME_W + 0.5) * canvasWidth;
   const posY = (0.5 - resolvedY / FRAME_H) * canvasHeight;

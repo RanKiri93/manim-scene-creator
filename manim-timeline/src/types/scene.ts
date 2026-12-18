@@ -348,6 +348,12 @@ interface SceneItemBase extends TimeSpan, SpatialTransform, WordAnchored {
    */
   pinnedToScreen?: boolean;
   /**
+   * Locked on the stage (editor only, no effect on the video): clicks and drags pass through the
+   * object, and arrow keys and Align leave it where it is. Still editable from the item list and
+   * Properties. Text lines, shapes, images, matrices and axes (with their graphs). Omitted = unlocked.
+   */
+  locked?: boolean;
+  /**
    * When true, the object is on screen from the first frame (`t=0`): preview shows it immediately
    * and export uses `self.add(...)` instead of an intro animation. Requires `startTime === 0`.
    */

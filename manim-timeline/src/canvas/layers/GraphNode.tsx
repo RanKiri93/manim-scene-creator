@@ -216,6 +216,7 @@ export default function GraphNode({
     itemId: axes.id,
     posSteps: axes.posSteps,
     canvasToManim,
+    locked: axes.locked === true,
   });
   const draggable = baseDraggable && !placement;
   /** Bbox ignores pointer when a dedicated handle is used so drag always starts cleanly. */

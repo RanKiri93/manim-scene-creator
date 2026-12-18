@@ -1,4 +1,5 @@
 import { arrangeDeltas, arrangeSelection, isArrangeable, planMoves, type ArrangeAction, type Placement } from '@/lib/arrange';
+import { isLockedOnStage } from '@/lib/stageLock';
 import { useSceneStore } from '@/store/useSceneStore';
 import type { ItemId, SceneItem } from '@/types/scene';
 
@@ -31,7 +32,11 @@ let lastNudge: { items: Map<ItemId, SceneItem>; at: number } | null = null;
  */
 export function nudgeSelected(dx: number, dy: number, now = Date.now()): boolean {
   const s = useSceneStore.getState();
-  const ids = [...s.selectedIds].filter((id) => isArrangeable(s.items.get(id)));
+  // Locked objects stay put; the rest of the selection still moves.
+  const ids = [...s.selectedIds].filter((id) => {
+    const item = s.items.get(id);
+    return isArrangeable(item) && !isLockedOnStage(item);
+  });
   const placements = planMoves(s.items, new Map(ids.map((id) => [id, { x: dx, y: dy }])));
   if (placements.size === 0) return false;
 

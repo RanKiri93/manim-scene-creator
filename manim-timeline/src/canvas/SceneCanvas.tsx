@@ -33,6 +33,7 @@ import { renderDraftFrame } from '@/agent/loop/manimFrame';
 import { measureLine } from '@/services/measureClient';
 import { cameraPoseAtTime } from '@/lib/camera';
 import { isPinnedToScreen, screenPinCanvasGroup, screenPinMapping } from '@/lib/screenPins';
+import { isLockedOnStage } from '@/lib/stageLock';
 import { cameraCropRect, captureStageRect, withProposalsAsFinal } from './agentSnapshot';
 import { useResolvedPositions } from './hooks/useResolvedPosition';
 import { FRAME_W, FRAME_H } from '@/lib/constants';
@@ -1220,7 +1221,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                   itemsMap,
                 );
                 return (
-                  <PreviewWrap key={layer.axes.id} itemId={layer.axes.id} op={previewOps.get(layer.axes.id)}>
+                  <PreviewWrap key={layer.axes.id} itemId={layer.axes.id} op={previewOps.get(layer.axes.id)} locked={isLockedOnStage(layer.axes)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(layer.axes.id, currentTime, itemsMap)}
                       blink={blinkPreviewForTarget(layer.axes.id, currentTime, itemsMap)}
@@ -1339,7 +1340,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                     }
                   : null;
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)} locked={isLockedOnStage(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={playbackBlink}
@@ -1410,7 +1411,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 // Uncreate un-draws the shape (Create backwards) instead of fading it.
                 const outShape = uncreateAsUndraw(exitPreviewForTarget(item.id, currentTime, itemsMap));
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)} locked={isLockedOnStage(item)}>
                     <PlaybackWrap
                       exit={outShape.exit}
                       blink={bShape}
@@ -1420,7 +1421,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                     >
                       <ShapeNode
                         item={drawnShape}
-                        locked={drawnShape !== item}
+                        locked={drawnShape !== item || item.locked === true}
                         canvasWidth={size.width}
                         canvasHeight={size.height}
                         isSelected={selected}
@@ -1450,7 +1451,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 // exit fade inside PlaybackWrap, agent-preview dimming outside.
                 const introImg = imageIntroOpacity(item, currentTime, itemsMap, audioItems);
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)} locked={isLockedOnStage(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={bImg}
@@ -1486,7 +1487,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
                 const partial = matrixBlinkIsPartial(item, currentTime, itemsMap);
                 const wrapBlink = bMat && (partial || bMat.row.mode === 'color') ? { ...bMat, scaleMultiplier: 1, colorMix: 0 } : bMat;
                 return (
-                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)}>
+                  <PreviewWrap key={item.id} itemId={item.id} op={previewOps.get(item.id)} pin={screenPinFor(item)} locked={isLockedOnStage(item)}>
                     <PlaybackWrap
                       exit={exitPreviewForTarget(item.id, currentTime, itemsMap)}
                       blink={wrapBlink}
@@ -1677,12 +1678,15 @@ function PreviewWrap({
   itemId,
   op,
   pin,
+  locked = false,
   children,
 }: {
   itemId: ItemId;
   op: PreviewOp | undefined;
   /** Screen pin (`screenPinCanvasGroup`): keeps a pinned object in place on screen. */
   pin?: { x: number; y: number; scale: number } | null;
+  /** Locked on the stage (`isLockedOnStage`): clicks and drags pass through to what lies below. */
+  locked?: boolean;
   children: React.ReactNode;
 }) {
   const opacity = !op ? 1 : op === 'delete' ? 0.3 : 0.55;
@@ -1690,7 +1694,7 @@ function PreviewWrap({
     <Group
       id={canvasItemNodeId(itemId)}
       opacity={opacity}
-      listening={op !== 'delete'}
+      listening={op !== 'delete' && !locked}
       x={pin?.x ?? 0}
       y={pin?.y ?? 0}
       scaleX={pin?.scale ?? 1}

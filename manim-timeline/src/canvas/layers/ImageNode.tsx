@@ -98,7 +98,7 @@ export default function ImageNode({
     [canvasWidth, canvasHeight, frameOffset],
   );
 
-  const draggable = isFreelyDraggable(item.posSteps);
+  const draggable = !item.locked && isFreelyDraggable(item.posSteps);
   const showTransformer =
     isSelected && draggable && selectedIds.size === 1 && selectedIds.has(item.id);
 

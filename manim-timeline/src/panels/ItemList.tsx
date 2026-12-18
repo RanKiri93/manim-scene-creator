@@ -13,12 +13,15 @@ import {
   DuplicateIcon,
   IconButton,
   KindSwatch,
+  LockIcon,
   PanelTitle,
   SectionLabel,
   Segmented,
   Select,
+  UnlockIcon,
   focusRing,
 } from '@/components/ui';
+import { isLockable, isLockedOnStage } from '@/lib/stageLock';
 import {
   buildObjectPanelModel,
   nestedChildTitle,
@@ -34,6 +37,7 @@ export default function ItemList() {
   const select = useSceneStore((s) => s.select);
   const removeItem = useSceneStore((s) => s.removeItem);
   const duplicateItem = useSceneStore((s) => s.duplicateItem);
+  const updateItem = useSceneStore((s) => s.updateItem);
   const frames = useSceneStore((s) => s.frames);
   const startFrameId = useSceneStore((s) => s.startFrameId);
 
@@ -213,6 +217,24 @@ export default function ItemList() {
     })();
 
     const timeLabel = `${item.startTime.toFixed(1)} s`;
+    const locked = isLockedOnStage(item);
+    // A locked row always shows its lock; an unlocked one offers it with the other row actions.
+    const lockButton = isLockable(item) ? (
+      <IconButton
+        size="sm"
+        pressed={locked}
+        className={locked ? '[&>svg]:text-warn' : undefined}
+        label={locked ? 'Unlock on the stage' : 'Lock on the stage'}
+        title={
+          locked
+            ? 'Locked: clicks and drags on the stage pass through it. Click to unlock.'
+            : 'Lock on the stage, so clicks and drags pass through it to what lies below'
+        }
+        onClick={() => updateItem(item.id, { locked: locked ? undefined : true } as Partial<typeof item>)}
+      >
+        {locked ? <LockIcon /> : <UnlockIcon />}
+      </IconButton>
+    ) : null;
 
     return (
       <div
@@ -240,6 +262,7 @@ export default function ItemList() {
         {axesChip}
         {opts?.trailing}
         <span className="shrink-0 pr-1 text-meta text-chalk-faint tabular-nums">{timeLabel}</span>
+        {locked && lockButton}
         {/* Row actions take space only while the row is hovered, focused or selected. */}
         <span
           className={cx(
@@ -247,6 +270,7 @@ export default function ItemList() {
             isSelected ? 'flex' : 'hidden',
           )}
         >
+          {!locked && lockButton}
           <IconButton size="sm" label="Duplicate item" onClick={() => duplicateItem(item.id)}>
             <DuplicateIcon />
           </IconButton>
