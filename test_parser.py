@@ -1,12 +1,16 @@
 """Tests for the Hebrew+Math string parser."""
 
+import pytest
+
 from hebrew_math_parser import (
     Segment,
     SegmentType,
     classify_segments,
+    count_outer_line_breaks,
     generate_phantom_source,
     generate_tagged_source,
     parse_segments,
+    read_row_markers,
     reconstruct_line,
 )
 
@@ -275,3 +279,93 @@ def test_line_break_in_a_foreign_run_closes_and_reopens_the_run():
     assert generate_phantom_source(segs, visible=0) == (
         r"אם \textenglish{\phantom{one}}\\[2pt]\textenglish{\phantom{two}}\phantom{ אז}"
     )
+
+
+# ── intended rows (measurement-only line probe) ─────────────────────
+
+@pytest.mark.parametrize(
+    "raw, base, breaks",
+    [
+        (r"אם $f(x)$ רציפה", "he", 0),
+        (r"שורה אחת \\ שורה שתיים", "he", 1),
+        (r"אחת \\[6pt] שתיים $x$ \\ שלוש", "he", 2),
+        (r"line one \\[-2pt] line two", "en", 1),
+        (r"אם \en{one \\[2pt] two} אז", "he", 1),
+        (r"on \he{א \\ ב} $x$ end", "en", 1),
+        (r"המטריצה $\begin{pmatrix}1&2\\3&4\end{pmatrix}$ הפיכה", "he", 0),
+        (r"סכום $\sum_{\substack{i<n\\j<m}} a_{ij}$ סופי", "he", 0),
+        (r"$\begin{cases}1 & x>0\\0 & \text{else}\end{cases}$ \\ שורה", "he", 1),
+    ],
+)
+def test_line_break_counts_outer_breaks(raw, base, breaks):
+    assert count_outer_line_breaks(parse_segments(raw, base)) == breaks
+
+
+def test_line_break_counts_styled_parts_not_raw_newlines():
+    # Exporter parts: bold already applied, the break between groups; a raw newline is not a row.
+    segs = classify_segments("\\textbf{אב} \\\\ גד ", "$y$", " הו\nוז")
+    assert count_outer_line_breaks(segs) == 1
+    assert count_outer_line_breaks(classify_segments("אב\nגד")) == 0
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        r"אחת \par שתיים",
+        r"אחת \newline שתיים",
+        r"one \linebreak two",
+        "אחת\n\nשתיים",
+        r"אחת \\* שתיים",
+        r"\textbf{אחת \\ שתיים}",
+        r"אם $a \\ b$ אז",
+        r"\begin{itemize}\item א\end{itemize}",
+    ],
+)
+def test_line_break_unsupported_forcing_is_unknown(raw):
+    assert count_outer_line_breaks(parse_segments(raw)) is None
+
+
+def test_line_break_probe_leaves_default_source_unchanged():
+    for raw, base in [(r"אם $x$ \\ אז", "he"), (r"one \\ \he{א} two", "en")]:
+        segs = parse_segments(raw, base)
+        default = generate_tagged_source(segs, base)
+        assert generate_tagged_source(segs, base, line_probe=False) == default
+        probed = generate_tagged_source(segs, base, line_probe=True)
+        assert probed != default
+        assert "mtl-rows" not in default
+
+
+def test_line_break_probe_markers_sit_after_breaks_and_end_the_paragraph():
+    segs = parse_segments(r"אם \en{one \\[2pt] two} אז", "he")
+    src = generate_tagged_source(segs, "he", line_probe=True)
+    # The marker follows the break outside every group; the run closes and reopens around both.
+    assert "}\\\\[2pt]\\ifvmode\\special{dvisvgm:raw <g id='mtl-rows-b0-P\\the\\prevgraf'/>}" in src
+    assert "<g id='mtl-rows-b0-H'/>}\\fi \\textenglish{" in src
+    assert src.endswith("<g id='mtl-rows-end-P\\the\\prevgraf'/>}\\fi ")
+    assert src.count("mtl-rows-b") == 2 and src.count("mtl-rows-end") == 2
+    ltr = generate_tagged_source(parse_segments("a \\\\ b", "en"), "en", line_probe=True)
+    # Inside the LTR english environment, so the final \par ends the English paragraph.
+    assert ltr.startswith("\\begin{english}\\def\\mtlrowsfirst{")
+    assert "\\leavevmode\\special{dvisvgm:raw <g id='mtl-rows-start-{?y}'/>}{\\color" in ltr
+    assert ltr.endswith("\\fi \\end{english}")
+    # The first-row marker is prepended to \everypar once and then switches itself off.
+    assert "\\global\\let\\mtlrowsfirst\\relax}" in src
+    assert "\\everypar\\expandafter{\\expandafter\\mtlrowsfirst\\the\\everypar}\\leavevmode" in src
+
+
+def test_line_break_row_markers_are_read_strictly():
+    m = lambda tag, v: f"<g id='mtl-rows-{tag}-{v}'/>"
+    same = m("first", "-66.77") + m("start", "-66.77")
+    assert read_row_markers(same + m("end", "P4"), 0) == 4
+    assert read_row_markers(m("b0", "P1") + m("b1", "P2") + same + m("end", "P1"), 2) == 4
+    assert read_row_markers(m("b0", "H") + m("end", "P2") + same, 1) == 2
+    # An empty first row (overfull first piece moved below the list label) is not a row.
+    assert read_row_markers(m("first", "-72.0") + m("start", "-60.04") + m("end", "P2"), 0) == 1
+    assert read_row_markers(same, 0) is None  # row marker lost
+    assert read_row_markers(m("end", "P1"), 0) is None  # position markers lost
+    assert read_row_markers(m("first", "{?y}") + m("start", "{?y}") + m("end", "P1"), 0) is None
+    assert read_row_markers(same + m("end", "P1"), 1) is None  # break marker lost
+    assert read_row_markers(same + m("end", "P1") + m("end", "P1"), 0) is None  # ambiguous
+    assert read_row_markers(same + same + m("end", "P1"), 0) is None  # ambiguous
+    assert read_row_markers(same + m("b0", "P1") + m("end", "V"), 1) is None  # trailing break
+    assert read_row_markers(same + m("end", "P0"), 0) is None

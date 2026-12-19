@@ -25,9 +25,11 @@ from manim.utils.tex_file_writing import tex_to_svg_file
 from hebrew_math_parser import (
     Segment,
     classify_segments,
+    count_outer_line_breaks,
     generate_phantom_source,
     generate_tagged_source,
     parse_segments,
+    read_row_markers,
     reconstruct_line,
     segment_tag_rgb,
 )
@@ -99,6 +101,7 @@ class HebrewMathLine(VGroup):
         base_dir: str = "rtl",
         english_font: str | None = None,
         compile_mode: str = "auto",
+        count_rows: bool = False,
         **kwargs: Any,
     ):
         if base_dir not in ("rtl", "ltr"):
@@ -106,6 +109,11 @@ class HebrewMathLine(VGroup):
         if compile_mode not in ("auto", "single", "phantom"):
             raise ValueError(f"compile_mode must be 'auto', 'single' or 'phantom', got {compile_mode!r}")
         self._compile_mode = compile_mode
+        # Measurement only (the measure server): count the rows TeX typeset the line into.
+        # ``typeset_rows`` stays None unless the one full-line compile carried every marker.
+        self._count_rows = count_rows
+        self.explicit_breaks: int | None = None
+        self.typeset_rows: int | None = None
         self.base_dir = base_dir
         self._base_lang = "en" if base_dir == "ltr" else "he"
         self._tex_environment = tex_environment
@@ -191,11 +199,33 @@ class HebrewMathLine(VGroup):
         Same geometry as :meth:`_compile_phantom` in one TeX run instead of one
         per segment.  Returns ``None`` when a path carries no known tag colour.
         """
-        svg_file = tex_to_svg_file(
-            generate_tagged_source(self.segments, self._base_lang),
-            environment=self._tex_environment,
-            tex_template=self._tex_template,
-        )
+        probe = False
+        if self._count_rows:
+            self.explicit_breaks = count_outer_line_breaks(self.segments)
+            probe = self.explicit_breaks is not None
+        try:
+            svg_file = tex_to_svg_file(
+                generate_tagged_source(self.segments, self._base_lang, line_probe=probe),
+                environment=self._tex_environment,
+                tex_template=self._tex_template,
+            )
+        except Exception:
+            if not probe:
+                raise
+            # The markers must never turn a valid line into an error: compile it as exported.
+            probe = False
+            svg_file = tex_to_svg_file(
+                generate_tagged_source(self.segments, self._base_lang),
+                environment=self._tex_environment,
+                tex_template=self._tex_template,
+            )
+        rows: int | None = None
+        if probe:
+            try:
+                with open(svg_file, encoding="utf-8", errors="replace") as fh:
+                    rows = read_row_markers(fh.read(), self.explicit_breaks or 0)
+            except OSError:
+                rows = None
         mob = SVGMobject(
             file_name=svg_file,
             should_center=False,
@@ -219,6 +249,8 @@ class HebrewMathLine(VGroup):
             path.set_stroke(self._target_color, width=0)
             buckets[idx].append(path)
         mob.submobjects = []
+        # Only evidence from the accepted single compile counts.
+        self.typeset_rows = rows
         return [VGroup(*paths) for paths in buckets]
 
     def _compile_phantom(self) -> list[VMobject]:

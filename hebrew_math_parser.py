@@ -25,6 +25,7 @@ Kept in step with ``manim-timeline/src/lib/textSegments.ts`` by
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -382,7 +383,9 @@ def segment_tag_rgb(idx: int) -> tuple[int, int, int]:
     return (1 + idx % 255, 37 + idx // 255, 91)
 
 
-def generate_tagged_source(segments: list[Segment], base_lang: str = "he") -> str:
+def generate_tagged_source(
+    segments: list[Segment], base_lang: str = "he", line_probe: bool = False
+) -> str:
     r"""Build the whole line in one source, every segment in its own tag colour.
 
     Compiling this once and splitting the SVG paths by fill colour gives the
@@ -391,21 +394,224 @@ def generate_tagged_source(segments: list[Segment], base_lang: str = "he") -> st
     (otherwise the right-to-left paragraph setup drops it), and the ``{}``
     after each ``\color`` keeps a segment's leading space, which ``\color``
     would otherwise swallow.  Needs ``xcolor`` in the preamble.
+
+    *line_probe* (measurement only, never in exported Python) adds the
+    non-drawing row markers read by :func:`read_row_markers`: one after each
+    outer line break and one that ends the last paragraph.
     """
 
     def tagged(idx: int, seg: Segment) -> str:
         r, g, b = segment_tag_rgb(idx)
         return "{\\color[RGB]{" + f"{r},{g},{b}" + "}{}" + seg.latex + "}"
 
-    return _assemble_line(segments, base_lang, tagged, prefix="\\leavevmode")
+    if not line_probe:
+        return _assemble_line(segments, base_lang, tagged, prefix="\\leavevmode")
+    # The pieces themselves stay exactly as exported, so the probed compile is accepted or
+    # rejected (per-segment fallback, no count) exactly when the exported one is.
+    return _assemble_line(
+        segments,
+        base_lang,
+        tagged,
+        prefix=_START_PROBE,
+        after_break=_break_probe,
+        suffix=_END_PROBE,
+    )
 
 
-def _assemble_line(segments: list[Segment], base_lang: str, piece, prefix: str = "") -> str:
+# ── Row count (measurement only) ────────────────────────────────────
+#
+# Inside the ``center`` environment ``\\`` ends the paragraph, so TeX's
+# ``\prevgraf`` (lines in the paragraph just finished) is read after every
+# outer break and once more after a final ``\par``.  Each reading is a
+# ``dvisvgm:raw`` empty ``<g>`` with a numeric id: it draws nothing and adds no
+# box, glue or path.  A break that leaves TeX in horizontal mode (``\\`` as a
+# plain ``\newline``) reports ``H``: its rows are counted by the next reading.
+#
+# ``center`` starts its first paragraph with an empty list label and a
+# ``\penalty0``.  When the first unbreakable piece is wider than the line, TeX
+# breaks there and leaves an empty first row that draws nothing.  So the first
+# paragraph also gets two position markers (dvisvgm expands ``{?y}`` to the DVI
+# position): ``first`` before the label (prepended once to ``\everypar``) and
+# ``start`` after the ``\leavevmode`` that runs it.  They sit on the same row,
+# with the same ``y``, unless that first row is empty.
+
+_ROW_MARKER = "mtl-rows"
+_ROW_MARKER_RE = re.compile(r"mtl-rows-(b\d+|end)-(P\d+|H|V)(?![\w-])")
+_ROW_POS_RE = re.compile(r"mtl-rows-(first|start)-([^'\"/>\s]*)")
+
+
+def _row_special(tag: str, value: str) -> str:
+    return "\\special{dvisvgm:raw <g id='" + _ROW_MARKER + "-" + tag + "-" + value + "'/>}"
+
+
+_START_PROBE = (
+    "\\def\\mtlrowsfirst{" + _row_special("first", "{?y}")
+    + "\\global\\let\\mtlrowsfirst\\relax}"
+    + "\\everypar\\expandafter{\\expandafter\\mtlrowsfirst\\the\\everypar}"
+    + "\\leavevmode" + _row_special("start", "{?y}")
+)
+
+
+def _break_probe(k: int) -> str:
+    tag = f"b{k}"
+    return (
+        "\\ifvmode" + _row_special(tag, "P\\the\\prevgraf")
+        + "\\else" + _row_special(tag, "H") + "\\fi "
+    )
+
+
+_END_PROBE = (
+    "\\ifvmode" + _row_special("end", "V")
+    + "\\else\\par" + _row_special("end", "P\\the\\prevgraf") + "\\fi "
+)
+
+
+def read_row_markers(svg_text: str, explicit_breaks: int) -> int | None:
+    """Rows TeX typeset the line's outer text into, from the probe markers in *svg_text*.
+
+    ``None`` when any marker is missing, repeated, zero, unexpanded, or ends
+    outside a paragraph (e.g. a trailing break): no trustworthy count, never a guess.
+    An empty first row (see the notes above) is not counted.
+    """
+    positions: dict[str, float] = {}
+    for tag, value in _ROW_POS_RE.findall(svg_text):
+        if tag in positions:
+            return None
+        try:
+            positions[tag] = float(value)
+        except ValueError:
+            return None
+        if not math.isfinite(positions[tag]):
+            return None
+    if set(positions) != {"first", "start"}:
+        return None
+    empty_first_row = positions["first"] != positions["start"]
+    found: dict[str, str] = {}
+    for tag, value in _ROW_MARKER_RE.findall(svg_text):
+        if tag in found:
+            return None
+        found[tag] = value
+    expected = {f"b{k}" for k in range(explicit_breaks)} | {"end"}
+    if set(found) != expected:
+        return None
+    rows = 0
+    for value in found.values():
+        if value == "V":
+            return None
+        if value == "H":
+            continue
+        n = int(value[1:])
+        if n <= 0:
+            return None
+        rows += n
+    if empty_first_row:
+        rows -= 1
+    return rows if rows > 0 else None
+
+
+# Commands that end a paragraph or force a line break other than a plain ``\\``.
+_FORCING_RE = re.compile(
+    r"\\(?:par|newline|linebreak|break|pagebreak|newpage|clearpage|endgraf|item|cr|crcr"
+    r"|begin|end)(?![A-Za-z])"
+    r"|\n[ \t]*\n"
+)
+_MATH_FORCING_RE = re.compile(
+    r"\\(?:par|newline|linebreak|break|pagebreak|newpage|clearpage|endgraf)(?![A-Za-z])"
+    r"|\n[ \t]*\n"
+)
+_BEGIN_END_RE = re.compile(r"\\(begin|end)\s*\{[^{}]*\}")
+
+
+def _brace_depths(s: str) -> list[int]:
+    r"""Brace depth before each character of *s* (``\{`` / ``\}`` do not count)."""
+    depths: list[int] = []
+    depth = 0
+    i = 0
+    while i < len(s):
+        depths.append(depth)
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            depths.append(depth)
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return depths
+
+
+def _math_has_outer_break(content: str) -> bool:
+    r"""Whether math *content* has a ``\\`` outside every brace group and environment."""
+    env_spans: list[tuple[int, int]] = []
+    stack: list[int] = []
+    for m in _BEGIN_END_RE.finditer(content):
+        if m.group(1) == "begin":
+            stack.append(m.start())
+        elif stack:
+            env_spans.append((stack.pop(), m.end()))
+    if stack:
+        return True
+    depths = _brace_depths(content)
+    for m in re.finditer(r"\\\\", content):
+        pos = m.start()
+        if pos > 0 and content[pos - 1] == "\\":
+            continue
+        if depths[pos] > 0:
+            continue
+        if any(a <= pos < b for a, b in env_spans):
+            continue
+        return True
+    return False
+
+
+def count_outer_line_breaks(segments: list[Segment]) -> int | None:
+    r"""Number of outer ``\\`` breaks the line is assembled with, or ``None`` if unsupported.
+
+    Counts exactly the breaks :func:`_assemble_line` places between groups (with
+    or without a ``[len]`` spacing argument, also across a foreign run that
+    closes and reopens).  ``None`` when the line could start rows some other way:
+    another forcing command, a blank line, an environment in text, a ``\\``
+    inside braces in text, ``\\*``, or an outer ``\\`` in math.
+    """
+    breaks = 0
+    for seg in segments:
+        if seg.is_math:
+            if _MATH_FORCING_RE.search(seg.content) or _math_has_outer_break(seg.content):
+                return None
+            continue
+        depths = _brace_depths(seg.content)
+        for m in _LINE_BREAK.finditer(seg.content):
+            if depths[m.start()] != 0:
+                return None
+        parts = _LINE_BREAK.split(seg.content)
+        for j in range(0, len(parts), 2):
+            text = parts[j]
+            if j > 0 and text.startswith("*"):
+                return None
+            if "\\\\" in text or _FORCING_RE.search(text):
+                return None
+        breaks += (len(parts) - 1) // 2
+    return breaks
+
+
+def _assemble_line(
+    segments: list[Segment],
+    base_lang: str,
+    piece,
+    prefix: str = "",
+    after_break=None,
+    suffix: str = "",
+) -> str:
     """Join per-segment pieces, grouping foreign-language runs and wrapping LTR lines.
 
-    *prefix* goes first inside the line (inside the ``english`` environment for LTR lines).
+    *prefix* goes first inside the line and *suffix* last (both inside the
+    ``english`` environment for LTR lines).  *after_break(k)*, when given, is
+    placed right after the k-th outer line break, outside every group.
     """
     pieces: list[str] = [prefix]
+    n_breaks = 0
     group_lang: str | None = None
     for idx, seg in enumerate(segments):
         foreign = seg.lang if seg.lang != base_lang else None
@@ -427,6 +633,9 @@ def _assemble_line(segments: list[Segment], base_lang: str, piece, prefix: str =
                 if group_lang is not None:
                     pieces.append("}")
                 pieces.append(parts[j - 1])
+                if after_break is not None:
+                    pieces.append(after_break(n_breaks))
+                n_breaks += 1
                 if group_lang is not None:
                     pieces.append(_GROUP_CMD[group_lang] + "{")
             text = parts[j]
@@ -438,6 +647,7 @@ def _assemble_line(segments: list[Segment], base_lang: str, piece, prefix: str =
                 pieces.append(piece(idx, Segment(text, seg.seg_type, seg.lang)))
     if group_lang is not None:
         pieces.append("}")
+    pieces.append(suffix)
     body = "".join(pieces)
     if base_lang == "en":
         return "\\begin{english}" + body + "\\end{english}"

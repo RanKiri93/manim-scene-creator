@@ -211,6 +211,10 @@ class MeasureResponse(BaseModel):
     ink_bottom_y: float | None = None
     segment_boxes: list[SegmentBoxOut] | None = None
     math_child_boxes: list[MathSegmentChildrenOut] | None = None
+    # Whether TeX broke the line into more rows than its own ``\\`` breaks ask for:
+    # true = it wrapped, false = exactly the typed rows, null = no trustworthy count
+    # (unsupported forcing command, trailing break, per-segment fallback, error).
+    auto_wrapped: bool | None = None
     error: str | None = None
 
 
@@ -287,6 +291,18 @@ class AxesPreviewRequest(BaseModel):
     tip_width: float | None = Field(None, ge=0.05)
     tip_stroke_width: float | None = Field(None, ge=0.0)
     tip_fill_opacity: float | None = Field(None, ge=0.0, le=1.0)
+    # Per-axis options. A hidden axis keeps its (invisible) shaft so c2p and the anchors
+    # still use its range; it gets no numbers, label, ticks or tip.
+    axis_visibility: Literal["both", "x", "y"] = "both"
+    x_ticks: bool = True
+    y_ticks: bool = True
+    x_tip: bool | None = Field(None, description="None = include_tip")
+    y_tip: bool | None = Field(None, description="None = include_tip")
+
+
+# Must equal AXES_PREVIEW_METADATA_VERSION in manim-timeline/src/lib/axesPreviewRequest.ts; the
+# editor ignores anchors from any other version.
+AXES_PREVIEW_METADATA_VERSION = 2
 
 
 class AxesPreviewResponse(BaseModel):
@@ -300,7 +316,10 @@ class AxesPreviewResponse(BaseModel):
     bottom: float | None = None
     offset_ink_x: float | None = None
     offset_ink_y: float | None = None
-    # Contract v1: post-recenter Manim coordinates, not crop-relative pixels.
+    # Post-recenter Manim coordinates, not crop-relative pixels. v2 (same fields as v1): the
+    # group is built exactly as the export builds it (label sides for per-axis display, range
+    # numbers as JS prints them, lengths rounded like toFixed(2), number size on the NumberLine),
+    # so v1 pictures and anchors from an older server are stale.
     metadata_version: int | None = None
     origin_x: float | None = None
     origin_y: float | None = None
@@ -312,6 +331,9 @@ class AxesPreviewResponse(BaseModel):
     coord_right: float | None = None
     coord_top: float | None = None
     coord_bottom: float | None = None
+    # True when axis_visibility / x_ticks / y_ticks / x_tip / y_tip were applied; an older
+    # server ignores those fields and leaves this out.
+    axis_options_applied: bool | None = None
     error: str | None = None
 
 
@@ -468,9 +490,22 @@ def _failure_text(e: BaseException, tb: str | None = None) -> str:
     return f"{summary}\n\n{details}" if summary else details
 
 
+def _auto_wrapped(line: HebrewMathLine) -> bool | None:
+    """Rows TeX typeset vs. rows the line's own outer breaks ask for (None = unknown)."""
+    rows = getattr(line, "typeset_rows", None)
+    breaks = getattr(line, "explicit_breaks", None)
+    if rows is None or breaks is None:
+        return None
+    if rows > breaks + 1:
+        return True
+    if rows == breaks + 1:
+        return False
+    return None
+
+
 def measure_line(req: MeasureRequest) -> MeasureResponse:
     try:
-        kwargs: dict = {"font_size": req.font_size}
+        kwargs: dict = {"font_size": req.font_size, "count_rows": True}
         if req.hebrew_font is not None:
             kwargs["hebrew_font"] = req.hebrew_font
         if req.math_font is not None:
@@ -586,6 +621,7 @@ def measure_line(req: MeasureRequest) -> MeasureResponse:
             png_height=ph,
             segment_boxes=seg_boxes or None,
             math_child_boxes=math_child_boxes or None,
+            auto_wrapped=_auto_wrapped(line),
         )
     except Exception as e:
         return MeasureResponse(ok=False, error=_failure_text(e, traceback.format_exc()))
@@ -688,95 +724,9 @@ def _resolve_tip_shape_class(name: str | None) -> type | None:
 def preview_axes_raster(req: AxesPreviewRequest) -> AxesPreviewResponse:
     """Build ``Axes`` like the timeline exporter and return a transparent cropped PNG."""
     try:
-        from manim import Axes, DOWN, LEFT, ORIGIN, VGroup
-
-        x_min, x_max, x_step = req.x_range
-        y_min, y_max, y_step = req.y_range
-        numeric_values = (*req.x_range, *req.y_range, req.scale_x, req.scale_y)
-        if not all(math.isfinite(v) for v in numeric_values):
-            raise ValueError("axis ranges and scales must be finite")
-        if req.scale_x < 0.01 or req.scale_y < 0.01:
-            raise ValueError("axis scales must be at least 0.01")
-        if x_min >= x_max or y_min >= y_max or x_step <= 0 or y_step <= 0:
-            raise ValueError("axis ranges must be increasing and steps positive")
-        x_length = float((x_max - x_min) * req.scale_x)
-        y_length = float((y_max - y_min) * req.scale_y)
-
-        axis_config: dict = {}
-        if req.include_numbers:
-            axis_config["include_numbers"] = True
-
-        dec_cfg: dict = {}
-        if req.number_color and req.number_color.strip():
-            dec_cfg["color"] = _manim_color_maybe(req.number_color)
-        if req.number_font_size is not None:
-            dec_cfg["font_size"] = float(req.number_font_size)
-        if dec_cfg:
-            axis_config["decimal_number_config"] = dec_cfg
-
-        if req.axis_color and req.axis_color.strip():
-            axis_config["stroke_color"] = _manim_color_maybe(req.axis_color)
-        if req.axis_stroke_width is not None:
-            axis_config["stroke_width"] = float(req.axis_stroke_width)
-        if req.tick_length is not None:
-            axis_config["tick_size"] = float(req.tick_length)
-
-        if req.include_tip:
-            tip_cls = _resolve_tip_shape_class(req.tip_shape)
-            if tip_cls is not None:
-                axis_config["tip_shape"] = tip_cls
-            if req.tip_height is not None:
-                axis_config["tip_height"] = float(req.tip_height)
-            if req.tip_width is not None:
-                axis_config["tip_width"] = float(req.tip_width)
-
-        kwargs: dict = {
-            "x_range": [x_min, x_max, x_step],
-            "y_range": [y_min, y_max, y_step],
-            "x_length": x_length,
-            "y_length": y_length,
-        }
-        if not req.include_tip:
-            kwargs["tips"] = False
-        if axis_config:
-            kwargs["axis_config"] = axis_config
-
-        ax = Axes(**kwargs)
-
-        tick_kw: dict = {}
-        if req.tick_color and req.tick_color.strip():
-            tick_kw["color"] = _manim_color_maybe(req.tick_color)
-        if req.tick_stroke_width is not None:
-            tick_kw["width"] = float(req.tick_stroke_width)
-        if tick_kw:
-            for axis in (ax.x_axis, ax.y_axis):
-                if hasattr(axis, "ticks"):
-                    axis.ticks.set_stroke(**tick_kw)
-
-        if req.include_tip and (
-            req.tip_stroke_width is not None or req.tip_fill_opacity is not None
-        ):
-            for _tip in (ax.x_axis.tip, ax.y_axis.tip):
-                if _tip is None:
-                    continue
-                if req.tip_stroke_width is not None:
-                    _tip.set_stroke(width=float(req.tip_stroke_width))
-                if req.tip_fill_opacity is not None:
-                    _tip.set_fill(opacity=float(req.tip_fill_opacity))
-
-        parts: list = [ax]
-        xl = req.x_label.strip() if req.x_label else ""
-        yl = req.y_label.strip() if req.y_label else ""
-        if xl:
-            label = HebrewMathLine(xl, font_size=36, hebrew_font="Alef")
-            label.next_to(ax.x_axis.get_end(), DOWN, buff=0.25)
-            parts.append(label)
-        if yl:
-            label = HebrewMathLine(yl, font_size=36, hebrew_font="Alef")
-            label.next_to(ax.y_axis.get_end(), LEFT, buff=0.25)
-            parts.append(label)
-        grp = VGroup(*parts)
-        grp.move_to(ORIGIN)
+        grp, ax = _axes_preview_group(req)
+        x_min, x_max, _ = req.x_range
+        y_min, y_max, _ = req.y_range
 
         # Capture the actual graph transform after the whole export group has been
         # recentered. Crop ink bounds are intentionally independent of this geometry.
@@ -810,7 +760,7 @@ def preview_axes_raster(req: AxesPreviewRequest) -> AxesPreviewResponse:
             bottom=float(iby),
             offset_ink_x=float(ox_ink),
             offset_ink_y=float(oy_ink),
-            metadata_version=1,
+            metadata_version=AXES_PREVIEW_METADATA_VERSION,
             origin_x=float(origin[0]), origin_y=float(origin[1]),
             x_unit_x=float(x_unit[0]), x_unit_y=float(x_unit[1]),
             y_unit_x=float(y_unit[0]), y_unit_y=float(y_unit[1]),
@@ -818,12 +768,165 @@ def preview_axes_raster(req: AxesPreviewRequest) -> AxesPreviewResponse:
             coord_right=float(max(c[0] for c in corners)),
             coord_top=float(max(c[1] for c in corners)),
             coord_bottom=float(min(c[1] for c in corners)),
+            axis_options_applied=True,
         )
     except Exception as e:
         return AxesPreviewResponse(
             ok=False,
             error=f"{type(e).__name__}: {e}\n{traceback.format_exc()}",
         )
+
+
+def _js_number(v: float) -> int | float:
+    """A range value as the exporter writes it: JS prints a whole number without ``.0``.
+
+    Manim takes the numbers' decimal places from the step, so ``1.0`` would draw ``-2.0``
+    where the video draws ``-2``, and the wider numbers move the centred group.
+    """
+    f = float(v)
+    if f.is_integer() and abs(f) < 1e21:  # JS switches to exponent notation at 1e21
+        return int(f)
+    return f
+
+
+def _js_to_fixed2(v: float) -> float:
+    """``Number(v.toFixed(2))`` for the exporter's ``x_length``/``y_length`` (ties away from zero)."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    return float(Decimal(float(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _axes_preview_group(req: AxesPreviewRequest):
+    """The centred export group (axes + visible labels) and its ``Axes``; raises on bad input."""
+    from manim import Axes, DOWN, LEFT, ORIGIN, RIGHT, UP, VGroup
+
+    x_min, x_max, x_step = req.x_range
+    y_min, y_max, y_step = req.y_range
+    numeric_values = (*req.x_range, *req.y_range, req.scale_x, req.scale_y)
+    if not all(math.isfinite(v) for v in numeric_values):
+        raise ValueError("axis ranges and scales must be finite")
+    if req.scale_x < 0.01 or req.scale_y < 0.01:
+        raise ValueError("axis scales must be at least 0.01")
+    if x_min >= x_max or y_min >= y_max or x_step <= 0 or y_step <= 0:
+        raise ValueError("axis ranges must be increasing and steps positive")
+    # The export writes lengths with JS ``toFixed(2)`` and ranges as JS prints them.
+    x_length = _js_to_fixed2((x_max - x_min) * req.scale_x)
+    y_length = _js_to_fixed2((y_max - y_min) * req.scale_y)
+    x_min, x_max, x_step = (_js_number(v) for v in (x_min, x_max, x_step))
+    y_min, y_max, y_step = (_js_number(v) for v in (y_min, y_max, y_step))
+
+    show_x = req.axis_visibility in ("both", "x")
+    show_y = req.axis_visibility in ("both", "y")
+    stored_x_tip = req.include_tip if req.x_tip is None else req.x_tip
+    stored_y_tip = req.include_tip if req.y_tip is None else req.y_tip
+    x_tip = show_x and stored_x_tip
+    y_tip = show_y and stored_y_tip
+    # Same test as the editor's ``resolveAxisDisplay(...).custom``, which picks the export path.
+    custom = (
+        req.axis_visibility != "both"
+        or not req.x_ticks
+        or not req.y_ticks
+        or stored_x_tip != req.include_tip
+        or stored_y_tip != req.include_tip
+    )
+
+    axis_config: dict = {}
+    if req.include_numbers:
+        axis_config["include_numbers"] = True
+    if req.number_font_size is not None:
+        # The export passes the number size to the NumberLine (``axis_config["font_size"]``).
+        axis_config["font_size"] = float(req.number_font_size)
+
+    dec_cfg: dict = {}
+    if req.number_color and req.number_color.strip():
+        dec_cfg["color"] = _manim_color_maybe(req.number_color)
+    if dec_cfg:
+        axis_config["decimal_number_config"] = dec_cfg
+
+    if req.axis_color and req.axis_color.strip():
+        axis_config["stroke_color"] = _manim_color_maybe(req.axis_color)
+    if req.axis_stroke_width is not None:
+        axis_config["stroke_width"] = float(req.axis_stroke_width)
+    if req.tick_length is not None:
+        axis_config["tick_size"] = float(req.tick_length)
+
+    if x_tip or y_tip:
+        tip_cls = _resolve_tip_shape_class(req.tip_shape)
+        if tip_cls is not None:
+            axis_config["tip_shape"] = tip_cls
+        if req.tip_height is not None:
+            axis_config["tip_height"] = float(req.tip_height)
+        if req.tip_width is not None:
+            axis_config["tip_width"] = float(req.tip_width)
+
+    # Per-axis choices go in x_axis_config / y_axis_config, which Manim merges over
+    # axis_config (and over the global ``tips``), so one axis cannot inherit the other's.
+    x_axis_config: dict = {"include_tip": x_tip, "include_ticks": show_x and req.x_ticks}
+    y_axis_config: dict = {"include_tip": y_tip, "include_ticks": show_y and req.y_ticks}
+    if not show_x:
+        x_axis_config["include_numbers"] = False
+    if not show_y:
+        y_axis_config["include_numbers"] = False
+
+    kwargs: dict = {
+        "x_range": [x_min, x_max, x_step],
+        "y_range": [y_min, y_max, y_step],
+        "x_length": x_length,
+        "y_length": y_length,
+        "x_axis_config": x_axis_config,
+        "y_axis_config": y_axis_config,
+    }
+    if not (x_tip or y_tip):
+        kwargs["tips"] = False
+    if axis_config:
+        kwargs["axis_config"] = axis_config
+
+    ax = Axes(**kwargs)
+    # A hidden axis keeps its bare shaft (no ticks, numbers or tip) as part of the Axes,
+    # so c2p, the anchors and the centred group still use its range; it just has no ink.
+    for axis, shown in ((ax.x_axis, show_x), (ax.y_axis, show_y)):
+        if not shown:
+            axis.set_stroke(opacity=0)
+            axis.set_fill(opacity=0)
+
+    tick_kw: dict = {}
+    if req.tick_color and req.tick_color.strip():
+        tick_kw["color"] = _manim_color_maybe(req.tick_color)
+    if req.tick_stroke_width is not None:
+        tick_kw["width"] = float(req.tick_stroke_width)
+    if tick_kw:
+        for axis in (ax.x_axis, ax.y_axis):
+            ticks = getattr(axis, "ticks", None)
+            if ticks is not None and len(ticks.submobjects) > 0:
+                ticks.set_stroke(**tick_kw)
+
+    if req.tip_stroke_width is not None or req.tip_fill_opacity is not None:
+        for axis, has_tip in ((ax.x_axis, x_tip), (ax.y_axis, y_tip)):
+            _tip = getattr(axis, "tip", None) if has_tip else None
+            if _tip is None:
+                continue
+            if req.tip_stroke_width is not None:
+                _tip.set_stroke(width=float(req.tip_stroke_width))
+            if req.tip_fill_opacity is not None:
+                _tip.set_fill(opacity=float(req.tip_fill_opacity))
+
+    # Labels as the export places them (codegen/graphCodegen.ts): the ordinary look puts x below
+    # and y left of the axis end; per-axis display does that only beside a tip and puts the label
+    # past the end of a tipless axis (x right, y above). Labels count toward the centred group.
+    parts: list = [ax]
+    xl = req.x_label.strip() if req.x_label and show_x else ""
+    yl = req.y_label.strip() if req.y_label and show_y else ""
+    if xl:
+        label = HebrewMathLine(xl, font_size=36, hebrew_font="Alef")
+        label.next_to(ax.x_axis.get_end(), RIGHT if custom and not x_tip else DOWN, buff=0.25)
+        parts.append(label)
+    if yl:
+        label = HebrewMathLine(yl, font_size=36, hebrew_font="Alef")
+        label.next_to(ax.y_axis.get_end(), UP if custom and not y_tip else LEFT, buff=0.25)
+        parts.append(label)
+    grp = VGroup(*parts)
+    grp.move_to(ORIGIN)
+    return grp, ax
 
 
 _NIQQUD_RE = re.compile(r"[\u0591-\u05C7]")
