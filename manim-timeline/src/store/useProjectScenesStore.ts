@@ -26,6 +26,7 @@ import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
 import { collectBlobUrls } from '@/lib/projectAssetUrls';
 import { projectContentKey } from '@/lib/projectContentKey';
 import { keepCopiedObjectsForNextProject } from '@/store/objectClipboard';
+import { assertUniqueDocumentItemIds } from '@/lib/sceneItemIds';
 
 export interface SceneRenderMeta {
   fingerprint: string;
@@ -210,6 +211,8 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
   },
 
   loadFromNormalizedMulti: (multi) => {
+    // Every tab, before the config, blob URLs, tabs or undo history change: all or nothing.
+    assertUniqueDocumentItemIds(multi);
     const idle: Record<string, SceneDiskPayload> = {};
     const tabs: Record<string, string> = {};
     const meta: Record<string, SceneRenderMeta> = {};
@@ -268,10 +271,13 @@ export const useProjectScenesStore = create<ProjectScenesStore>((set, get) => ({
   },
 
   loadFromLegacyProjectFile: (file) => {
+    assertUniqueDocumentItemIds(file);
     get().loadFromNormalizedMulti(legacyProjectFileToMultiScene(file));
   },
 
   loadFromAnyDiskProject: (file) => {
+    // Named per tab, before normalization migrates (and so mutates) any scene.
+    assertUniqueDocumentItemIds(file);
     get().loadFromNormalizedMulti(normalizeAnyDiskProjectToMulti(file));
   },
 

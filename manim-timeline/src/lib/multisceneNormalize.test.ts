@@ -7,8 +7,9 @@ import {
   migrateMultiSceneProjectsInPlace,
   normalizeAnyDiskProjectToMulti,
 } from '@/lib/multisceneNormalize';
-import type { SceneItem } from '@/types/scene';
-import { createCameraMove, defaultFrames } from '@/store/factories';
+import type { SceneItem, TextLineItem } from '@/types/scene';
+import { createCameraMove, createTextLine, defaultFrames, defaultSceneDefaults } from '@/store/factories';
+import { DuplicateItemIdError } from '@/lib/sceneItemIds';
 
 function legacySingleScene(overrides: Partial<ProjectFile> = {}): ProjectFile {
   const frameConfig = defaultFrames();
@@ -122,5 +123,47 @@ describe('multisceneNormalize', () => {
     const migrated = multi.scenes[0]!.items[0]!;
     expect(migrated.kind).toBe('camera_move');
     if (migrated.kind === 'camera_move') expect(migrated.targetWidth).toBe(FRAME_W);
+  });
+
+  it('rejects duplicate item IDs within one scene on direct normalization, not across scenes', () => {
+    const line = (id: string) => ({ ...createTextLine(defaultSceneDefaults()), id, raw: 'x' }) as SceneItem;
+    expect(() => normalizeAnyDiskProjectToMulti(legacySingleScene({ items: [line('d'), line('d')] }))).toThrow(
+      DuplicateItemIdError,
+    );
+    const frameConfig = defaultFrames();
+    const scene = (id: string, items: SceneItem[]) => ({
+      id, name: id, defaults: legacySingleScene().defaults, frames: frameConfig.frames, startFrameId: frameConfig.startFrameId, items,
+    });
+    const ok: MultiSceneProjectFile = {
+      kind: MULTISCENE_PROJECT_KIND, version: PROJECT_VERSION, savedAt: 'x', measureConfig: legacySingleScene().measureConfig,
+      activeSceneId: 'a', scenes: [scene('a', [line('same')]), scene('b', [line('same')])],
+    };
+    expect(normalizeAnyDiskProjectToMulti(ok).scenes).toHaveLength(2);
+    const bad = { ...ok, scenes: [scene('a', [line('same')]), scene('b', [line('x'), line('x')])] };
+    expect(() => normalizeAnyDiskProjectToMulti(bad)).toThrow(DuplicateItemIdError);
+  });
+
+  it('drops a stale text cache from every scene, active or not, even at the current version', () => {
+    const stale = {
+      ...createTextLine(defaultSceneDefaults()),
+      id: 't',
+      raw: 'אם $a$ אז',
+      measure: { width: 1, segmentMeasures: null, measureKey: 'some-other-source' } as unknown as TextLineItem['measure'],
+      previewDataUrl: 'data:image/png;base64,AA==',
+    } as SceneItem;
+    const frameConfig = defaultFrames();
+    const scene = (id: string) => ({
+      id, name: id, defaults: legacySingleScene().defaults, frames: frameConfig.frames, startFrameId: frameConfig.startFrameId,
+      items: [structuredClone(stale)],
+    });
+    const multi: MultiSceneProjectFile = {
+      kind: MULTISCENE_PROJECT_KIND, version: PROJECT_VERSION, savedAt: 'x',
+      measureConfig: { ...legacySingleScene().measureConfig, enabled: false },
+      activeSceneId: 'a', scenes: [scene('a'), scene('b')],
+    };
+    for (const sc of normalizeAnyDiskProjectToMulti(multi).scenes) {
+      const t = sc.items[0] as TextLineItem;
+      expect([t.measure, t.previewDataUrl]).toEqual([null, null]);
+    }
   });
 });

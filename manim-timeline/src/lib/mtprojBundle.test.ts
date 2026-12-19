@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import SparkMD5 from 'spark-md5';
 import type { AudioTrackItem, MultiSceneProjectFile, ProjectFile, ProjectFragmentFile } from '@/types/scene';
-import { isMultiSceneProjectFile, MULTISCENE_PROJECT_KIND } from '@/types/scene';
+import { isMultiSceneProjectFile, MULTISCENE_PROJECT_KIND, PROJECT_FRAGMENT_KIND } from '@/types/scene';
+import { DuplicateItemIdError } from '@/lib/sceneItemIds';
 import { createGraphDotItem, createTargetAnimation, defaultFrames } from '@/store/factories';
 import { FRAME_W } from '@/lib/constants';
 import {
@@ -116,6 +117,85 @@ describe('parseMtprojFromUint8Array', () => {
     } finally {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
+    }
+  });
+});
+
+describe('parseMtprojFromUint8Array duplicate item IDs', () => {
+  const imageBytes = new Uint8Array([1, 2, 3, 4]);
+  const imagePath = 'assets/textures/pic.png';
+
+  function bundle(state: unknown, assetBytes = imageBytes): Uint8Array {
+    return zipSync({
+      'manifest.json': strToU8(
+        JSON.stringify({ bundleFormatVersion: MTPROJ_BUNDLE_FORMAT_VERSION, assets: { [imagePath]: md5Lower(imageBytes) } }),
+      ),
+      'state.json': strToU8(JSON.stringify(state)),
+      [imagePath]: assetBytes,
+    });
+  }
+
+  function image(id: string) {
+    return {
+      kind: 'image', id, label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1,
+      posSteps: [{ kind: 'absolute' }], audioTrackId: null, srcUrl: imagePath, fileName: 'pic.png',
+      mimeType: 'image/png', width: 1, height: 1, opacity: 1, rotationDeg: 0,
+    };
+  }
+
+  function twoTabs(secondItems: unknown[]) {
+    const f = defaultFrames();
+    const scene = (id: string, name: string, items: unknown[]) => ({
+      id, name, defaults: minimalProject().defaults, frames: f.frames, startFrameId: f.startFrameId, items,
+    });
+    return {
+      kind: MULTISCENE_PROJECT_KIND,
+      version: 47,
+      savedAt: '2026-01-01T00:00:00.000Z',
+      measureConfig: minimalProject().measureConfig,
+      activeSceneId: 'tab-1',
+      scenes: [scene('tab-1', 'Open tab', [image('img')]), scene('tab-2', 'Hidden tab', secondItems)],
+    };
+  }
+
+  it('rejects a duplicate in an inactive tab before creating any blob URL, naming the tab', () => {
+    const create = vi.spyOn(URL, 'createObjectURL');
+    try {
+      let caught: unknown;
+      try {
+        parseMtprojFromUint8Array(bundle(twoTabs([image('x'), image('x')])));
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught).toBeInstanceOf(DuplicateItemIdError);
+      const e = caught as DuplicateItemIdError;
+      expect([e.itemId, e.sceneName, e.sceneId, e.firstIndex, e.secondIndex]).toEqual(['x', 'Hidden tab', 'tab-2', 0, 1]);
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it('rejects duplicates in a bundled fragment and in a single-scene bundle', () => {
+    const fragment = { kind: PROJECT_FRAGMENT_KIND, version: 47, savedAt: 'x', items: [image('f'), image('f')] };
+    expect(() => parseMtprojFromUint8Array(bundle(fragment))).toThrow(DuplicateItemIdError);
+    expect(() => parseMtprojFromUint8Array(bundle(minimalProject({ items: [image('s'), image('s')] as never })))).toThrow(
+      DuplicateItemIdError,
+    );
+  });
+
+  it('reports a corrupt asset first', () => {
+    const bad = bundle(twoTabs([image('x'), image('x')]), new Uint8Array([9, 9, 9, 9]));
+    expect(() => parseMtprojFromUint8Array(bad)).toThrow(MtprojUnpackError);
+  });
+
+  it('accepts the same ID in two tabs', () => {
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:ok');
+    try {
+      const out = parseMtprojFromUint8Array(bundle(twoTabs([image('img')])));
+      expect(isMultiSceneProjectFile(out)).toBe(true);
+    } finally {
+      create.mockRestore();
     }
   });
 });

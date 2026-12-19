@@ -3,6 +3,7 @@ import { useSceneStore } from '@/store/useSceneStore';
 import { useProjectFileStore } from '@/store/useProjectFileStore';
 import {
   downloadMtprojBundle,
+  DuplicateItemIdError,
   isTauriRuntime,
   MtprojPackError,
   MtprojUnpackError,
@@ -408,7 +409,14 @@ export default function App() {
         .getState()
         .markSaved(currentProjectContentKey(), loaded.data.savedAt);
     } catch (e) {
-      if (e instanceof MtprojUnpackError) {
+      // Both are thrown before anything is loaded: the open project and its file stay as they were.
+      if (e instanceof DuplicateItemIdError) {
+        window.alert(
+          e.source === 'fragment'
+            ? `Can't import this file: ${e.message} Nothing was imported.`
+            : `Can't open this file: ${e.message} Nothing was opened.`,
+        );
+      } else if (e instanceof MtprojUnpackError) {
         window.alert(e.message);
       }
     }

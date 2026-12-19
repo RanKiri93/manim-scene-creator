@@ -1,6 +1,39 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAxes, defaultSceneDefaults } from '@/store/factories';
-import { isRenderStopped, previewAxes, renderSceneMp4, type RenderProgress } from '@/services/measureClient';
+import { createAxes, createSegmentStyle, createTextLine, defaultSceneDefaults } from '@/store/factories';
+import { isRenderStopped, measureLine, previewAxes, renderSceneMp4, type RenderProgress } from '@/services/measureClient';
+import { textMeasureSourceKey } from '@/lib/textMeasure';
+import { parseSegments } from '@/lib/textSegments';
+
+describe('measureLine', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keys a successful result with the source as it was sent, without sending the key', async () => {
+    const defaults = defaultSceneDefaults();
+    const item = { ...createTextLine(defaults), raw: 'אם $a$ אז' };
+    item.segments = parseSegments(item.raw).map((p) => createSegmentStyle(p.text, p.isMath, defaults));
+    const sentKey = textMeasureSourceKey(item);
+    let body = '';
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      body = String(init?.body);
+      // The line is edited while the server works: the result still belongs to what was sent.
+      item.raw = 'something else';
+      return new Response(JSON.stringify({ ok: true, width: 2, height: 1, segment_boxes: [{ cx: 0, cy: 0, w: 1, h: 1, is_math: false }] }), { status: 200 });
+    }));
+    const { result, error } = await measureLine('http://localhost:8765/', item, true);
+    expect(error).toBeNull();
+    expect(result!.measureKey).toBe(sentKey);
+    expect(Object.keys(JSON.parse(body)).sort()).toEqual(
+      ['base_dir', 'english_font', 'font_size', 'hebrew_font', 'include_preview', 'math_font', 'parts', 'segment_styles', 'tex'],
+    );
+    expect(body).not.toContain('measureKey');
+  });
+
+  it('returns the error without a result when the server cannot typeset', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: false, error: 'TeX error' }), { status: 200 })));
+    const item = { ...createTextLine(defaultSceneDefaults()), raw: '$\\frac{$' };
+    await expect(measureLine('http://localhost:8765', item, false)).resolves.toEqual({ result: null, error: 'TeX error' });
+  });
+});
 
 describe('previewAxes anchor contract', () => {
   afterEach(() => vi.unstubAllGlobals());

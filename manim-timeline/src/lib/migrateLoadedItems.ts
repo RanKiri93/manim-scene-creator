@@ -33,13 +33,21 @@ import { migrateItemsToV42 } from '@/lib/migrateProjectToV42';
 import { migrateItemsToV43 } from '@/lib/migrateProjectToV43';
 import { migrateItemsToV44 } from '@/lib/migrateProjectToV44';
 import { migrateItemsToV47 } from '@/lib/migrateProjectToV47';
+import { migrateItemsToV48 } from '@/lib/migrateProjectToV48';
+import { assertUniqueSceneItemIds, type ItemIdContext } from '@/lib/sceneItemIds';
+import { dropStaleTextMeasures } from '@/lib/textMeasure';
 import type { SceneItem } from '@/types/scene';
 
-/** Run the same item migrations as full project load, up to current schema. */
+/**
+ * Run the same item migrations as full project load, up to current schema.
+ * @throws DuplicateItemIdError before any migration when two items share an ID.
+ */
 export function migrateItemsToCurrentVersion(
   items: SceneItem[],
   fileVersion: number,
+  context?: ItemIdContext,
 ): SceneItem[] {
+  assertUniqueSceneItemIds(items, context);
   let migrated = migrateSceneItems(items as SceneItem[]);
   if (fileVersion < 10) {
     migrated = migrateItemsFromPreV10(migrated);
@@ -134,5 +142,10 @@ export function migrateItemsToCurrentVersion(
   if (fileVersion < 47) {
     migrated = migrateItemsToV47(migrated);
   }
-  return migrated;
+  if (fileVersion < 48) {
+    migrated = migrateItemsToV48(migrated);
+  }
+  // Not a version step: a text cache that contradicts its source is dropped in every file,
+  // including current ones, fragments and inactive scenes, so it is measured again.
+  return dropStaleTextMeasures(migrated);
 }

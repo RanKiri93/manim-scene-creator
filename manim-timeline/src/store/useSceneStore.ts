@@ -178,6 +178,8 @@ import {
   remapFragmentItemsInPlace,
   type FragmentTimeMode,
 } from '@/lib/projectFragment';
+import { assertUniqueSceneItemIds } from '@/lib/sceneItemIds';
+import { clearTextMeasureInPlace, textMeasureSourceKey } from '@/lib/textMeasure';
 
 enableMapSet();
 
@@ -306,6 +308,18 @@ function applyServerBedAsset(
     gainDb,
     kind,
   };
+}
+
+/** Text-line fields that decide its typesetting (see `textMeasureSourceKey`). */
+const TYPESETTING_FIELDS = ['raw', 'baseDir', 'font', 'englishFont', 'fontSize', 'segments'] as const;
+/** Fields that set the measured data itself; a patch that writes them is left as it is. */
+const MEASURE_FIELDS = ['measure', 'previewDataUrl', 'segmentMeasures', 'mathChildMeasures'] as const;
+
+/** Whether an `updateItem` patch may change a text line's typesetting (placement/timing does not). */
+function patchTouchesTypesetting(patch: unknown): boolean {
+  if (!patch || typeof patch !== 'object') return false;
+  if (MEASURE_FIELDS.some((k) => k in patch)) return false;
+  return TYPESETTING_FIELDS.some((k) => k in patch);
 }
 
 /** Serializable scene slice loaded into the editor from disk or sibling scene tabs. */
@@ -1066,7 +1080,17 @@ export const useSceneStore = create<SceneStore>()(
           patch &&
           typeof patch === 'object' &&
           'audioTrackId' in patch;
+        // A typesetting change makes the measured geometry and preview belong to the old text.
+        const sourceKeyBefore =
+          item.kind === 'textLine' && patchTouchesTypesetting(patch) ? textMeasureSourceKey(item) : null;
         Object.assign(item, patch);
+        if (
+          sourceKeyBefore !== null &&
+          item.kind === 'textLine' &&
+          textMeasureSourceKey(item) !== sourceKeyBefore
+        ) {
+          clearTextMeasureInPlace(item);
+        }
         if (audioPatch && 'audioTrackId' in item) {
           dedupeExclusiveAudioOwner(s.items, id, item.audioTrackId);
         }
@@ -1689,6 +1713,7 @@ export const useSceneStore = create<SceneStore>()(
       setTextLineSource: (id, raw, baseDir, segmentPatches) => set((s) => {
         const item = s.items.get(id);
         if (item?.kind !== 'textLine') return;
+        const sourceKeyBefore = textMeasureSourceKey(item);
         const dir: TextBaseDir = baseDir ?? item.baseDir ?? 'rtl';
         const parsed = parseSegments(raw, dir);
         const defaults = s.defaults;
@@ -1714,6 +1739,9 @@ export const useSceneStore = create<SceneStore>()(
         if (remap) {
           for (const other of s.items.values()) remapSegmentRefsInPlace(other as SceneItem, remap);
         }
+        // The old geometry and picture show the old text: drop them in the same undo step, so
+        // nothing is laid out from them while the line is measured again.
+        if (textMeasureSourceKey(item) !== sourceKeyBefore) clearTextMeasureInPlace(item);
       }),
 
       setLineTransformConfig: (id, transformConfig) => set((s) => {
@@ -1805,6 +1833,8 @@ export const useSceneStore = create<SceneStore>()(
       }),
 
       loadProjectFile: (file) => {
+        // Reject before touching the open scene or its undo history.
+        assertUniqueSceneItemIds(file.items, { sceneName: file.defaults?.sceneName ?? null });
         useSceneStore.temporal.getState().pause();
         try {
           set((s) => {
@@ -1832,6 +1862,8 @@ export const useSceneStore = create<SceneStore>()(
       },
 
       loadSceneDocument: (payload, fileVersion) => {
+        // Reject before touching the open scene or its undo history.
+        assertUniqueSceneItemIds(payload.items, { sceneName: payload.defaults?.sceneName ?? null });
         useSceneStore.temporal.getState().pause();
         try {
           set((s) => {
@@ -1850,11 +1882,15 @@ export const useSceneStore = create<SceneStore>()(
         useSceneStore.temporal.setState({ pastStates: [], futureStates: [] });
       },
 
-      importFragment: (fragment, opts) =>
+      importFragment: (fragment, opts) => {
+        // Duplicates inside the fragment are rejected before the remap below would merge them;
+        // IDs that only collide with the open scene are remapped on purpose.
+        assertUniqueSceneItemIds(fragment.items, { source: 'fragment' });
         set((s) => {
           const migrated = migrateItemsToCurrentVersion(
             fragment.items as SceneItem[],
             fragment.version ?? 0,
+            { source: 'fragment' },
           );
           const audioIn =
             fragment.audioItems?.map((a) => ({ ...a })) ?? [];
@@ -1908,7 +1944,8 @@ export const useSceneStore = create<SceneStore>()(
           s.polylinePointCaptureId = null;
           s.targetAnimationPathCapture = null;
           syncAllExplicitAudioBindingsInDraft(s.items, s.audioItems);
-        }),
+        });
+      },
 
       addAudioItem: async (text, lang) => {
         const trimmed = text.trim();

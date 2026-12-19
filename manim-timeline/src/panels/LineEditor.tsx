@@ -3,6 +3,7 @@ import { useSceneStore } from '@/store/useSceneStore';
 import { parseSegments } from '@/lib/textSegments';
 import {
   findBackwardArrows,
+  findRtlTextRisks,
   findUnwrappedForeignRuns,
   flipBackwardArrows,
   foreignLangOf,
@@ -145,6 +146,20 @@ export default function LineEditor({ item }: LineEditorProps) {
   );
   const foreignWrapper = foreignLangOf(baseDir) === 'en' ? '\\en{…}' : '\\he{…}';
   const backwardArrows = useMemo(() => findBackwardArrows(item.raw, baseDir), [item.raw, baseDir]);
+  const rtlRisks = useMemo(() => findRtlTextRisks(item.raw, baseDir), [item.raw, baseDir]);
+  const splitFormulas = rtlRisks.filter((r) => r.kind === 'splitFormula');
+  const digitCommas = rtlRisks.filter((r) => r.kind === 'digitComma');
+  const measureEnabled = useSceneStore((st) => st.measureConfig.enabled);
+  const previewsEnabled = useSceneStore((st) => st.measureConfig.includePreview);
+  // Only when the project file itself turned it off; otherwise a missing preview is still coming.
+  const previewOffReason =
+    !item.raw.trim() || item.previewDataUrl || measureError
+      ? null
+      : !measureEnabled
+        ? 'No preview: this project file turns the measure server off, so text is not typeset here. To turn it on, set "enabled": true under "measureConfig" in the file and open it again.'
+        : !previewsEnabled
+          ? 'No preview picture: this project file turns preview pictures off. To see them, set "includePreview": true under "measureConfig" in the file and open it again.'
+          : null;
 
   const animStyle: AnimStyle = item.animStyle ?? 'write';
 
@@ -256,6 +271,23 @@ export default function LineEditor({ item }: LineEditorProps) {
               Point {backwardArrows.length > 1 ? 'them' : 'it'} left
             </Button>
           </div>
+        )}
+        {splitFormulas.map((r) => (
+          <p key={`split-${r.start}`} className="m-0 mt-1 text-meta text-warn" dir="ltr">
+            {r.message}
+          </p>
+        ))}
+        {digitCommas.length > 0 && (
+          <p className="m-0 mt-1 text-meta text-warn" dir="ltr">
+            {digitCommas[0]!.message}
+            {digitCommas.length > 1 &&
+              ` This happens in ${digitCommas.length} places in this line: ${digitCommas
+                .map((r) => `“${item.raw.slice(r.start, r.end)}”`)
+                .join(', ')}.`}
+          </p>
+        )}
+        {previewOffReason && (
+          <p className="m-0 mt-1 text-meta text-chalk-faint">{previewOffReason}</p>
         )}
         {measureError && (
           <div role="alert" className="mt-1 text-meta text-danger bg-danger/10 rounded-ctl px-2 py-1">

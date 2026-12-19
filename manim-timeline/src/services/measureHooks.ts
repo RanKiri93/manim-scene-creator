@@ -4,6 +4,7 @@ import { measureLine, measureMatrix } from './measureClient';
 import { MEASURE_DEBOUNCE_MS } from '@/lib/constants';
 import { matrixMeasureKey } from '@/lib/matrix';
 import { matrixStates } from '@/lib/matrixSteps';
+import { textMeasureIssue, textMeasureSourceKey } from '@/lib/textMeasure';
 import type { ItemId, MatrixItem, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
 
 /**
@@ -54,42 +55,48 @@ const TEXT_LINE_MEASURE_CONCURRENCY = 3;
 const RETRY = 'retry';
 
 /**
- * What a text line's measure and preview PNG depend on (segment colours too: the preview is
- * rendered in them), plus whether a preview was asked for.
+ * What a text line's measure and preview PNG depend on: the geometry inputs
+ * (`textMeasureSourceKey`), segment colours (the preview is rendered in them), and whether a
+ * preview was asked for.
  */
 export function textLineMeasureKey(item: TextLineItem, includePreview: boolean): string {
   return JSON.stringify([
-    item.raw,
-    item.font ?? null,
-    item.fontSize,
-    item.baseDir ?? 'rtl',
-    item.englishFont ?? null,
-    item.segments.map((seg) => [seg.color, seg.bold, seg.italic]),
+    textMeasureSourceKey(item),
+    item.segments.map((seg) => seg.color),
     includePreview,
   ]);
 }
 
 /**
- * Text lines that need a (new) measure. `seen` maps a line id to the key it was last measured
- * (or is being measured) under; it is updated in place. A line met for the first time that already
- * has a measure or an error (a loaded project, an earlier session) is trusted as is, except a
- * measure without its preview when previews are wanted: the canvas draws a line only from
- * `previewDataUrl`, so that line is measured again. An error is still trusted, so a TeX error
- * does not loop.
+ * Text lines that need a (new) measure. `seen` maps a line id to the key it was last requested
+ * under; it is updated in place. `inFlight` holds the requests still waiting for an answer
+ * (defaults to `seen`, i.e. every request counts as pending).
+ *
+ * A line already requested under its key is skipped only while that request is pending or once
+ * the line holds its answer (a measure or an error), so an entry left by another scene's line
+ * with the same id does not hide this one. A line met for the first time that already has a
+ * measure or an error (a loaded project, an earlier session) is trusted as is, except a measure
+ * without its preview when previews are wanted (the canvas draws a line only from
+ * `previewDataUrl`) and a cache that `textMeasureIssue` proves stale. An error is still trusted,
+ * so a TeX error does not loop.
  */
 export function staleTextLines(
   items: ReadonlyMap<ItemId, SceneItem>,
   seen: Map<ItemId, string>,
   includePreview: boolean,
+  inFlight: ReadonlyMap<ItemId, string> = seen,
 ): { item: TextLineItem; key: string }[] {
   const stale: { item: TextLineItem; key: string }[] = [];
   for (const item of items.values()) {
     if (item.kind !== 'textLine' || !item.raw.trim()) continue;
     const key = textLineMeasureKey(item, includePreview);
     const last = seen.get(item.id);
-    if (last === key) continue;
+    const staleCache = textMeasureIssue(item) !== null;
+    if (last === key && (inFlight.get(item.id) === key || (!staleCache && (item.measure || item.measureError)))) {
+      continue;
+    }
     const missingPreview = includePreview && !item.previewDataUrl;
-    if (last === undefined && (item.measureError || (item.measure && !missingPreview))) {
+    if (last === undefined && !staleCache && (item.measureError || (item.measure && !missingPreview))) {
       seen.set(item.id, key);
       continue;
     }
@@ -111,13 +118,17 @@ export function useMeasureTextLines() {
   const url = useSceneStore((s) => s.measureConfig.url);
   const includePreview = useSceneStore((s) => s.measureConfig.includePreview);
   const seen = useRef(new Map<ItemId, string>());
+  const inFlight = useRef(new Map<ItemId, string>());
 
   useEffect(() => {
     if (!enabled) return;
-    const stale = staleTextLines(items, seen.current, includePreview);
+    const stale = staleTextLines(items, seen.current, includePreview, inFlight.current);
     if (stale.length === 0) return;
     const timer = setTimeout(() => {
-      for (const { item, key } of stale) seen.current.set(item.id, key);
+      for (const { item, key } of stale) {
+        seen.current.set(item.id, key);
+        inFlight.current.set(item.id, key);
+      }
       const queue = [...stale];
       const save = (id: ItemId, key: string, result: MeasureResult | null, error: string | null) => {
         const current = useSceneStore.getState().items.get(id);
@@ -136,6 +147,8 @@ export function useMeasureTextLines() {
             // (a TeX error from the server, above, waits for the line itself to change).
             if (seen.current.get(item.id) === key) seen.current.set(item.id, RETRY);
             save(item.id, key, null, String(e));
+          } finally {
+            if (inFlight.current.get(item.id) === key) inFlight.current.delete(item.id);
           }
         }
       };

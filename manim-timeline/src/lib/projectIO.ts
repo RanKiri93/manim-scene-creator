@@ -5,8 +5,10 @@ import type {
 } from '@/types/scene';
 import { isProjectFragmentFile, isMultiSceneProjectFile } from '@/types/scene';
 import { MtprojUnpackError } from '@/lib/mtprojErrors';
+import { assertUniqueDocumentItemIds, DuplicateItemIdError } from '@/lib/sceneItemIds';
 
 export { MtprojPackError, MtprojUnpackError } from '@/lib/mtprojErrors';
+export { DuplicateItemIdError } from '@/lib/sceneItemIds';
 
 export type LoadedProjectOrFragment =
   | { kind: 'project'; data: AnyDiskProjectFile }
@@ -129,9 +131,17 @@ export function saveKindFromFilename(filename: string): ProjectSaveKind {
   return filename.toLowerCase().endsWith('.mtproj') ? 'mtproj' : 'json';
 }
 
+/** A recognised JSON project or fragment, after checking that item IDs are unique per scene. */
+function parseCheckedJsonPayload(raw: unknown): LoadedProjectOrFragment | null {
+  const loaded = parseJsonPayload(raw);
+  if (loaded) assertUniqueDocumentItemIds(loaded.data);
+  return loaded;
+}
+
 /**
  * Parse a loaded file into project or fragment. Returns null for unrecognized JSON shape.
  * @throws MtprojUnpackError from bundle parser
+ * @throws DuplicateItemIdError when two items of one scene (or of the fragment) share an ID
  */
 export async function parseLoadedFromFile(
   file: File,
@@ -147,7 +157,7 @@ export async function parseLoadedFromFile(
   }
   if (name.endsWith('.json')) {
     const raw = JSON.parse(await file.text()) as unknown;
-    return parseJsonPayload(raw);
+    return parseCheckedJsonPayload(raw);
   }
   const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
   if (isZipMagic(head)) {
@@ -159,7 +169,7 @@ export async function parseLoadedFromFile(
     return { kind: 'project', data: parsed };
   }
   const raw = JSON.parse(await file.text()) as unknown;
-  return parseJsonPayload(raw);
+  return parseCheckedJsonPayload(raw);
 }
 
 async function ensureWritePermission(handle: FileSystemFileHandle): Promise<boolean> {
@@ -357,7 +367,8 @@ async function loadProjectFileViaInput(): Promise<{
         }
         resolve({ loaded, fileHandle: null });
       } catch (e) {
-        if (e instanceof MtprojUnpackError) {
+        // A broken bundle or duplicate IDs is reported; anything else reads as "nothing opened".
+        if (e instanceof MtprojUnpackError || e instanceof DuplicateItemIdError) {
           reject(e);
           return;
         }

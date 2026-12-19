@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useSceneStore } from '@/store/useSceneStore';
 import { parseSegments } from '@/lib/textSegments';
-import type { BlinkAnimationItem, SegmentStyle, TextLineItem } from '@/types/scene';
+import { textMeasureSourceKey } from '@/lib/textMeasure';
+import type { BlinkAnimationItem, MeasureResult, SegmentStyle, TextLineItem } from '@/types/scene';
 
 function line(id: string, raw: string, styles: Record<number, Partial<SegmentStyle>> = {}): TextLineItem {
   return {
@@ -100,5 +101,63 @@ describe('setTextLineSource', () => {
       ['סדרות', '#00ff00'],
       [' פונקציות', '#ffffff'],
     ]);
+  });
+
+  describe('measured data', () => {
+    const boxes = [{ cx: 0, cy: 0, w: 1, h: 1, isMath: false }, { cx: 1, cy: 0, w: 1, h: 1, isMath: true }];
+    function measuredLine(raw = 'אם $a$') {
+      const l = line('l1', raw);
+      return {
+        ...l,
+        measure: { width: 2, height: 1, segmentMeasures: boxes, measureKey: textMeasureSourceKey(l) } as unknown as MeasureResult,
+        previewDataUrl: 'data:image/png;base64,AA==',
+        segmentMeasures: boxes,
+        mathChildMeasures: [],
+        measureError: 'old warning',
+      };
+    }
+    const cleared = { measure: null, previewDataUrl: null, segmentMeasures: null, mathChildMeasures: null, measureError: null };
+
+    beforeEach(() => {
+      useSceneStore.setState((s) => {
+        s.items.set('l1', measuredLine());
+      });
+      useSceneStore.temporal.getState().clear();
+    });
+
+    it('drops geometry, picture, boxes and error with a source edit, in the same undo step', () => {
+      useSceneStore.getState().setTextLineSource('l1', 'אם $b$');
+      expect(textLine('l1')).toMatchObject(cleared);
+      expect(useSceneStore.temporal.getState().pastStates.length).toBe(1);
+      useSceneStore.temporal.getState().undo();
+      expect(textLine('l1').previewDataUrl).toBe('data:image/png;base64,AA==');
+      expect(textLine('l1').segmentMeasures).toEqual(boxes);
+    });
+
+    it('keeps them when the source is set to what it already is', () => {
+      useSceneStore.getState().setTextLineSource('l1', 'אם $a$', undefined, [{ color: '#ff0000' }]);
+      expect(textLine('l1').previewDataUrl).not.toBeNull();
+      expect(textLine('l1').segments[0]!.color).toBe('#ff0000');
+    });
+
+    it('drops them through updateItem for a font, size or bold change, not for colour or placement', () => {
+      useSceneStore.getState().updateItem('l1', { x: 2, startTime: 1 });
+      useSceneStore.getState().updateItem('l1', { segments: textLine('l1').segments.map((s) => ({ ...s, color: '#00ff00' })) });
+      expect(textLine('l1').measure).not.toBeNull();
+      useSceneStore.getState().updateItem('l1', { fontSize: 48 });
+      expect(textLine('l1')).toMatchObject(cleared);
+
+      useSceneStore.setState((s) => {
+        s.items.set('l1', measuredLine());
+      });
+      useSceneStore.getState().updateItem('l1', { segments: textLine('l1').segments.map((s, i) => (i === 1 ? { ...s, bold: true } : s)) });
+      expect(textLine('l1').previewDataUrl).toBeNull();
+    });
+
+    it('leaves a patch that sets measured data itself alone', () => {
+      const m = { width: 5 } as MeasureResult;
+      useSceneStore.getState().updateItem('l1', { raw: 'אם $c$', measure: m });
+      expect(textLine('l1').measure).toBe(m);
+    });
   });
 });

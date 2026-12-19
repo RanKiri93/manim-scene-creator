@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newId } from '@/lib/ids';
 import { FRAME_W, PROJECT_VERSION } from '@/lib/constants';
-import type { MultiSceneProjectFile, ProjectSceneFile } from '@/types/scene';
-import { MULTISCENE_PROJECT_KIND } from '@/types/scene';
-import { createCameraMove, defaultFrames, defaultSceneDefaults, createTextLine } from '@/store/factories';
+import type { MultiSceneProjectFile, ProjectFragmentFile, ProjectSceneFile } from '@/types/scene';
+import { MULTISCENE_PROJECT_KIND, PROJECT_FRAGMENT_KIND } from '@/types/scene';
+import {
+  createCameraMove,
+  createExitAnimation,
+  defaultFrames,
+  defaultSceneDefaults,
+  createTextLine,
+} from '@/store/factories';
+import { DuplicateItemIdError } from '@/lib/sceneItemIds';
 import { useSceneStore } from '@/store/useSceneStore';
 import { currentProjectContentKey, useProjectScenesStore } from '@/store/useProjectScenesStore';
 import { legacyProjectFileToMultiScene } from '@/lib/multisceneNormalize';
@@ -243,6 +250,106 @@ describe('useProjectScenesStore', () => {
       expect(scenes().removedScene?.name).toBe('Tab1');
       scenes().loadFromNormalizedMulti(buildTwoSceneProject());
       expect(scenes().removedScene).toBeNull();
+    });
+  });
+
+  describe('duplicate item IDs', () => {
+    const scenes = () => useProjectScenesStore.getState();
+
+    /** Everything a rejected load must leave as it was. */
+    function snapshot() {
+      const s = useSceneStore.getState();
+      const p = scenes();
+      return {
+        items: s.items,
+        selected: [...s.selectedIds],
+        inspected: s.inspectedId,
+        measureConfig: { ...s.measureConfig },
+        defaults: s.defaults,
+        past: useSceneStore.temporal.getState().pastStates.length,
+        sceneIds: p.sceneIds,
+        tabs: p.sceneTabNames,
+        idle: p.idleScenes,
+        active: p.activeSceneId,
+      };
+    }
+
+    function openWithHistory() {
+      scenes().loadFromNormalizedMulti(buildTwoSceneProject());
+      useSceneStore.getState().setDefaults({ sceneName: 'EditedBeforeLoad' });
+      const first = useSceneStore.getState().items.values().next().value!;
+      useSceneStore.getState().select(first.id);
+      expect(useSceneStore.temporal.getState().pastStates.length).toBeGreaterThan(0);
+    }
+
+    function withDuplicateInSecondTab(): MultiSceneProjectFile {
+      const multi = buildTwoSceneProject();
+      const dup = createTextLine(defaultSceneDefaults(), 0);
+      dup.id = 'dup';
+      multi.scenes[1]!.items = [dup, structuredClone(dup)];
+      multi.measureConfig = { url: 'http://elsewhere', enabled: false, includePreview: true };
+      return multi;
+    }
+
+    it('rejects a bad inactive tab on direct load and changes nothing', () => {
+      openWithHistory();
+      const before = snapshot();
+      expect(() => scenes().loadFromNormalizedMulti(withDuplicateInSecondTab())).toThrow(DuplicateItemIdError);
+      expect(() => scenes().loadFromAnyDiskProject(withDuplicateInSecondTab())).toThrow(/Tab2/);
+      expect(snapshot()).toEqual(before);
+      expect(useSceneStore.getState().items).toBe(before.items);
+    });
+
+    it('accepts the same ID in two tabs', () => {
+      const multi = buildTwoSceneProject();
+      multi.scenes[1]!.items[0]!.id = multi.scenes[0]!.items[0]!.id;
+      scenes().loadFromNormalizedMulti(multi);
+      expect(scenes().sceneIds).toHaveLength(2);
+    });
+
+    it('rejects direct scene documents with duplicates before resetting undo', () => {
+      openWithHistory();
+      const before = snapshot();
+      const dup = createTextLine(defaultSceneDefaults(), 0);
+      const f = defaultFrames();
+      expect(() =>
+        useSceneStore.getState().loadSceneDocument(
+          { defaults: defaultSceneDefaults(), frames: f.frames, startFrameId: f.startFrameId, items: [dup, { ...dup }] },
+          PROJECT_VERSION,
+        ),
+      ).toThrow(DuplicateItemIdError);
+      expect(snapshot()).toEqual(before);
+    });
+
+    it('rejects a fragment with internal duplicates without touching the scene', () => {
+      openWithHistory();
+      const before = snapshot();
+      const dup = createTextLine(defaultSceneDefaults(), 0);
+      const fragment: ProjectFragmentFile = {
+        kind: PROJECT_FRAGMENT_KIND, version: PROJECT_VERSION, savedAt: 'x', items: [dup, { ...dup }],
+      };
+      expect(() => useSceneStore.getState().importFragment(fragment, { timeMode: 'preserve' })).toThrow(
+        DuplicateItemIdError,
+      );
+      expect(snapshot()).toEqual(before);
+    });
+
+    it('imports a fragment whose IDs only collide with the open scene, remapping its references', () => {
+      scenes().loadFromNormalizedMulti(buildTwoSceneProject());
+      const existing = [...useSceneStore.getState().items.values()][0]!;
+      const line = { ...createTextLine(defaultSceneDefaults(), 0), id: existing.id, raw: 'incoming' };
+      const exit = { ...createExitAnimation([existing.id], 1), id: 'camera-one' };
+      const fragment: ProjectFragmentFile = {
+        kind: PROJECT_FRAGMENT_KIND, version: PROJECT_VERSION, savedAt: 'x', items: [line, exit],
+      };
+      useSceneStore.getState().importFragment(fragment, { timeMode: 'preserve' });
+      const items = [...useSceneStore.getState().items.values()];
+      const incoming = items.find((it) => it.kind === 'textLine' && it.raw === 'incoming')!;
+      expect(incoming.id).not.toBe(existing.id);
+      const newExit = items.find((it) => it.kind === 'exit_animation')!;
+      expect(newExit.id).not.toBe('camera-one');
+      expect(newExit.kind === 'exit_animation' && newExit.targets[0]!.targetId).toBe(incoming.id);
+      expect(useSceneStore.getState().items.get(existing.id)).toBe(existing);
     });
   });
 });

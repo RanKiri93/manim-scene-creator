@@ -62,6 +62,41 @@ describe('staleTextLines', () => {
     staleTextLines(map(), seen, true);
     expect(seen.has('gone')).toBe(false);
   });
+
+  it('measures a stale cache once even though it has an old picture', () => {
+    const a = line('a', 'אם $b$ אז', {
+      measure: { ...measured, measureKey: 'measured for another source' },
+      previewDataUrl: 'data:image/png;base64,AA==',
+    });
+    const seen = new Map<ItemId, string>();
+    const inFlight = new Map<ItemId, string>();
+    expect(staleTextLines(map(a), seen, true, inFlight).map((s) => s.item.id)).toEqual(['a']);
+    // The hook marks it requested and in flight: not asked for again meanwhile.
+    seen.set('a', textLineMeasureKey(a, true));
+    inFlight.set('a', textLineMeasureKey(a, true));
+    expect(staleTextLines(map(a), seen, true, inFlight)).toEqual([]);
+  });
+
+  it("does not let another scene's line with the same id hide this one", () => {
+    const measuredThere = line('a', 'x', { measure: measured, previewDataUrl: 'data:image/png;base64,AA==' });
+    const seen = new Map<ItemId, string>([['a', textLineMeasureKey(measuredThere, true)]]);
+    const inFlight = new Map<ItemId, string>();
+    // Same id, same text, but this scene's copy has never been measured.
+    const here = line('a', 'x');
+    expect(staleTextLines(map(here), seen, true, inFlight).map((s) => s.item.id)).toEqual(['a']);
+    // The answered line itself stays quiet, and so does a TeX error.
+    expect(staleTextLines(map(measuredThere), seen, true, inFlight)).toEqual([]);
+    const failed = line('a', 'x', { measureError: 'TeX error' });
+    expect(staleTextLines(map(failed), seen, true, inFlight)).toEqual([]);
+  });
+
+  it('refreshes the picture after a colour-only change, keeping the geometry key', () => {
+    const seg = { text: 'x', isMath: false, color: '#ffffff', bold: false, italic: false };
+    const a = line('a', 'x', { segments: [seg], measure: measured, previewDataUrl: 'data:image/png;base64,AA==' });
+    const seen = new Map<ItemId, string>([['a', textLineMeasureKey(a, true)]]);
+    const recoloured = { ...a, segments: [{ ...seg, color: '#ff0000' }] };
+    expect(staleTextLines(map(recoloured), seen, true, new Map())).toHaveLength(1);
+  });
 });
 
 describe('setMeasureResult', () => {
@@ -83,5 +118,11 @@ describe('setMeasureResult', () => {
     // One Undo removes the line itself, not the measure.
     useSceneStore.temporal.getState().undo();
     expect(useSceneStore.getState().items.has('a')).toBe(false);
+  });
+
+  it('keeps the key of the result with the line', () => {
+    useSceneStore.getState().addItem(line('a', 'x'));
+    useSceneStore.getState().setMeasureResult('a', { ...measured, measureKey: 'k', segmentMeasures: null, mathChildMeasures: null }, null);
+    expect((useSceneStore.getState().items.get('a') as TextLineItem).measure!.measureKey).toBe('k');
   });
 });

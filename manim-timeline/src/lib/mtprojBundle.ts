@@ -19,6 +19,7 @@ import {
   MtprojUnpackError,
   MTPROJ_BUNDLE_FORMAT_VERSION,
 } from '@/lib/mtprojErrors';
+import { assertUniqueDocumentItemIds } from '@/lib/sceneItemIds';
 
 export { MTPROJ_BUNDLE_FORMAT_VERSION };
 
@@ -442,6 +443,8 @@ function verifyManifest(files: Record<string, Uint8Array>, manifest: MtprojManif
 
 /**
  * Parse a .mtproj ZIP buffer and return a full project or fragment with blob `audioUrl`s.
+ * @throws MtprojUnpackError for a broken archive, manifest or checksum (checked first)
+ * @throws DuplicateItemIdError when two items of one scene share an ID (before any blob URL)
  */
 export function parseMtprojFromUint8Array(
   zipBytes: Uint8Array,
@@ -470,6 +473,13 @@ export function parseMtprojFromUint8Array(
     state = JSON.parse(strFromU8(stateRaw)) as unknown;
   } catch {
     throw new MtprojUnpackError('state.json is not valid JSON');
+  }
+
+  // Before any blob URL is created: a rejected file must not leave live URLs behind.
+  if (isProjectFragmentFile(state) || isMultiSceneProjectFile(state)) {
+    assertUniqueDocumentItemIds(state);
+  } else if (state && typeof state === 'object' && Array.isArray((state as ProjectFile).items)) {
+    assertUniqueDocumentItemIds(state as ProjectFile);
   }
 
   if (isProjectFragmentFile(state)) {

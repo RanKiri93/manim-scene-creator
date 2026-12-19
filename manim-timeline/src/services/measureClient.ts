@@ -18,6 +18,7 @@ import {
 } from '@/lib/audioAssetPath';
 import type { AudioMixdownSpec } from '@/lib/audioMixdown';
 import { buildExportParts } from '@/codegen/texUtils';
+import { textMeasureSourceKey } from '@/lib/textMeasure';
 import {
   AXES_PREVIEW_METADATA_VERSION,
   type AxesPreviewRequestBody,
@@ -145,6 +146,8 @@ export async function measureLine(
   item: TextLineItem,
   includePreview: boolean,
 ): Promise<{ result: MeasureResult | null; error: string | null }> {
+  // What the result will be valid for, taken now: the line may change while the server works.
+  const measureKey = textMeasureSourceKey(item);
   const body: MeasureRequestBody = {
     tex: item.raw,
     parts: buildExportParts(item.raw, item.segments, item.baseDir ?? 'rtl'),
@@ -201,6 +204,7 @@ export async function measureLine(
     pngHeight: j.png_height ?? null,
     segmentMeasures,
     mathChildMeasures,
+    measureKey,
   };
 
   return { result, error: null };

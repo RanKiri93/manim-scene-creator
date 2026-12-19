@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   findBackwardArrows,
+  findRtlTextRisks,
   findUnwrappedForeignRuns,
   flipBackwardArrows,
   wrapForeignRuns,
@@ -104,5 +105,71 @@ describe('flipBackwardArrows', () => {
   it('keeps the segments of the line', () => {
     const raw = String.raw`א || $\Rightarrow$ || ב`;
     expect(parseSegments(flipBackwardArrows(raw)).length).toBe(parseSegments(raw).length);
+  });
+});
+
+describe('findRtlTextRisks', () => {
+  const kinds = (raw: string, dir: 'rtl' | 'ltr' = 'rtl') => findRtlTextRisks(raw, dir).map((r) => r.kind);
+
+  it('warns once for an inequality split over three adjacent pieces, not for one piece', () => {
+    const split = String.raw`נקבל $d$ $\le$ $\frac12 d$ ולכן`;
+    const risks = findRtlTextRisks(split);
+    expect(risks).toHaveLength(1);
+    expect(risks[0]).toMatchObject({ kind: 'splitFormula' });
+    expect(risks[0]!.message).toBe(
+      String.raw`“$d$ $\le$ $\frac12 d$” is split into 3 $…$ pieces. In a Hebrew line the pieces are placed right ` +
+        "to left, so the formula comes out backwards (an inequality's sides swap). Write it as one $…$.",
+    );
+    expect(split.slice(risks[0]!.start, risks[0]!.end)).toBe(String.raw`$d$ $\le$ $\frac12 d$`);
+    expect(findRtlTextRisks(String.raw`נקבל $d \le \frac12 d$ ולכן`)).toEqual([]);
+  });
+
+  it('warns for split factors in Hebrew, without the inequality note', () => {
+    const r = findRtlTextRisks(String.raw`הפירוק $(x-1)$$(x+1)$ הוא`);
+    expect(r.map((x) => x.kind)).toEqual(['splitFormula']);
+    expect(r[0]!.message).not.toMatch(/inequality/);
+  });
+
+  it('inside \\en{…} of a Hebrew line: only a split inequality, with one-segment advice', () => {
+    expect(kinds(String.raw`נקבל \en{$(x-1)$ $(x+1)$} כאן`)).toEqual([]);
+    const r = findRtlTextRisks(String.raw`נקבל \en{$a$ $<$ $b$} כאן`);
+    expect(r.map((x) => x.kind)).toEqual(['splitFormula']);
+    expect(r[0]!.message).toMatch(/one \$…\$/);
+    expect(r[0]!.message).not.toMatch(/reverse/);
+  });
+
+  it('leaves a left-to-right line alone but checks a Hebrew run inside it', () => {
+    expect(kinds(String.raw`We get $a$ $<$ $b$, 1, 2`, 'ltr')).toEqual([]);
+    expect(kinds(String.raw`We get \he{נקבל $a$ $<$ $b$}`, 'ltr')).toEqual(['splitFormula']);
+  });
+
+  it('needs the pieces to be adjacent: words or a line break between them split the run', () => {
+    expect(kinds(String.raw`אם $a$ אז $b$`)).toEqual([]);
+    expect(kinds('נקבל $a$\n$b$')).toEqual([]);
+    expect(kinds(String.raw`נקבל $a$ \\ $b$`)).toEqual([]);
+    expect(kinds(String.raw`נקבל $a$ || $b$`)).toEqual(['splitFormula']);
+  });
+
+  it('leaves a lone arrow piece to the backward-arrow hint', () => {
+    const raw = String.raw`אם $A$ $\Rightarrow$ $B$`;
+    expect(findBackwardArrows(raw)).toHaveLength(1);
+    expect(kinds(raw)).toEqual([]);
+  });
+
+  it('ignores escaped dollars and stops at an unclosed one', () => {
+    expect(kinds(String.raw`מחיר \$5 \$6 כאן`)).toEqual([]);
+    expect(kinds(String.raw`נקבל $a$ $b`)).toEqual([]);
+  });
+
+  it('flags a digit followed by a punctuation comma in Hebrew prose only', () => {
+    const r = findRtlTextRisks('לפי סעיף 1, נקבל');
+    expect(r.map((x) => x.kind)).toEqual(['digitComma']);
+    expect(r[0]!.message).toContain('(“1,”)');
+    expect(r[0]!.message).toContain('Put the number in math, as $1$, or reword');
+    expect(kinds('יש 1,000 מקרים')).toEqual([]);
+    expect(kinds('נקבל $1, 2, 3$ כאן')).toEqual([]);
+    expect(kinds(String.raw`ראו \en{part 1, below} כאן`)).toEqual([]);
+    expect(kinds('לפי סעיף $1$, נקבל')).toEqual([]);
+    expect(kinds('סעיפים 1, 2 ו־3,')).toEqual(['digitComma', 'digitComma']);
   });
 });

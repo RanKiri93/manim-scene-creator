@@ -307,6 +307,12 @@ export interface MeasureResult {
   segmentMeasures: SegmentLocalBox[] | null;
   /** Nested boxes for math segments only (UI / preview); from measure server `math_child_boxes`. */
   mathChildMeasures: MathChildLocalBox[] | null;
+  /**
+   * `textMeasureSourceKey` of the line as it was when this result was requested (client-side
+   * provenance; never sent to the server). Null or absent = unknown (results from before v48),
+   * which is not by itself treated as stale.
+   */
+  measureKey?: string | null;
 }
 
 // ── Scene items ──
