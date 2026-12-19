@@ -6,7 +6,10 @@ import type {
   TargetAnimationItem,
   TextLineItem,
 } from '@/types/scene';
+import { isPinnedToScreen } from '@/lib/screenPins';
 import { commitActions } from './commit';
+import type { AgentAction } from './types';
+import { validateAgentResponse } from './validate';
 
 function makeAxes(id: string) {
   useSceneStore.getState().addItem({
@@ -295,6 +298,78 @@ describe('commitActions — textLine source updates', () => {
     ]);
     const bl = useSceneStore.getState().items.get('bl1') as BlinkAnimationItem;
     expect(bl.targets[0]!.segmentIndices).toEqual([2]);
+  });
+});
+
+describe('commitActions — textLine screen pins', () => {
+  /** Validate against the real store (as the chat panel does) and return the normalized actions. */
+  function validated(actions: unknown[], options: { allowStyleAfterCreate?: boolean } = {}): AgentAction[] {
+    const s = useSceneStore.getState();
+    const r = validateAgentResponse({ reply: 'x', actions }, s.items, {
+      frameIds: s.frames.map((f) => f.id),
+      frames: s.frames,
+      activeFrameId: s.activeFrameId,
+      startFrameId: s.startFrameId,
+    }, options);
+    if (!r.ok) throw new Error(r.errors.join(' | '));
+    return r.response.actions;
+  }
+  const line = (id: string, raw: string, extra: Record<string, unknown> = {}) => ({
+    action: 'CREATE',
+    item: { id, kind: 'textLine', label: id, raw, font: 'Alef', startTime: 0, duration: 1, segments: [], posSteps: [{ kind: 'to_edge', edge: 'LEFT', buff: 0.3 }], ...extra },
+  });
+  const box = { action: 'CREATE', item: { id: 'sb', kind: 'surroundingRect', label: 'sb', targetIds: ['s1'], startTime: 1, runTime: 0.5, color: '#9aa4b2', buff: 0.22 } };
+  const get = (id: string) => useSceneStore.getState().items.get(id)!;
+  const pinned = (id: string) => isPinnedToScreen(get(id), useSceneStore.getState().items);
+
+  beforeEach(() => {
+    resetStore();
+    useSceneStore.temporal.setState({ pastStates: [], futureStates: [] });
+  });
+
+  it('keeps a pinned CREATE pinned through Approve, with parsed segments and an inheriting box', () => {
+    const actions = validated([line('s1', '\\textbf{טענה:} $n$ זוגי', { pinnedToScreen: true }), box]);
+    expect(actions[0]).toMatchObject({ action: 'CREATE', item: { pinnedToScreen: true, segments: [] } });
+    commitActions(actions);
+    const s1 = get('s1') as TextLineItem;
+    expect(s1.pinnedToScreen).toBe(true);
+    expect(s1.segments.map((seg) => [seg.text, seg.isMath])).toEqual([['\\textbf{טענה:} ', false], ['n', true], [' זוגי', false]]);
+    expect(get('sb')).not.toHaveProperty('pinnedToScreen');
+    expect(pinned('sb')).toBe(true);
+  });
+
+  it('keeps the pin through a raw edit, unpins on an explicit false, and one Undo restores it', () => {
+    commitActions(validated([line('s1', 'טענה: $n$ זוגי', { pinnedToScreen: true }), box]));
+    commitActions(validated([{ action: 'UPDATE', itemId: 's1', updates: { raw: 'טענה: $n$ שלם זוגי' } }]));
+    expect(get('s1')).toMatchObject({ raw: 'טענה: $n$ שלם זוגי', pinnedToScreen: true });
+    expect(pinned('sb')).toBe(true);
+
+    const unpin = validated([{ action: 'UPDATE', itemId: 's1', updates: { pinnedToScreen: false } }]);
+    expect(unpin[0]).toMatchObject({ action: 'UPDATE', updates: { pinnedToScreen: undefined } });
+    expect('pinnedToScreen' in (unpin[0] as { updates: object }).updates).toBe(true);
+    const undoBefore = useSceneStore.temporal.getState().pastStates.length;
+    commitActions(unpin);
+    expect(pinned('s1')).toBe(false);
+    expect(pinned('sb')).toBe(false);
+    expect(useSceneStore.temporal.getState().pastStates).toHaveLength(undoBefore + 1);
+
+    useSceneStore.temporal.getState().undo();
+    expect(get('s1')).toMatchObject({ raw: 'טענה: $n$ שלם זוגי', pinnedToScreen: true });
+    expect(pinned('sb')).toBe(true);
+  });
+
+  it('applies a same-batch CREATE → UPDATE (tool loop) and keeps the pin', () => {
+    const actions = validated([
+      line('s1', 'טענה: $n$ זוגי', { pinnedToScreen: true }),
+      { action: 'UPDATE', itemId: 's1', updates: { raw: 'טענה: $n$ זוגי', segments: [{}, { color: '#FFA94D' }] } },
+      box,
+    ], { allowStyleAfterCreate: true });
+    commitActions(actions);
+    const s1 = get('s1') as TextLineItem;
+    expect(s1.pinnedToScreen).toBe(true);
+    expect(s1.segments[1]).toMatchObject({ text: 'n', isMath: true, color: '#FFA94D' });
+    expect(pinned('sb')).toBe(true);
+    expect(useSceneStore.temporal.getState().pastStates).toHaveLength(1);
   });
 });
 

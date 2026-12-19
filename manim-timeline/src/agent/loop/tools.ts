@@ -56,7 +56,7 @@ export function loopToolSpecs(env: LoopToolEnv): LoopToolSpec[] {
     {
       name: 'inspect_scene',
       description:
-        'Exact facts about the scene with the draft applied: scene length, camera view, and per item its visible window and resolved position at the given times (world units; graph dots also in graph coordinates; connectors as both ends; inCamera / outside for things that leave the camera view). Text lines list their segments with the index blink, surround and styling use; function series list when each curve draws and which one shows; camera clips where they end. textOverlaps lists text lines that overlap. New text is measured first when the measure server is on. Defaults: the items the draft touches, at the start / middle / end of each.',
+        'Exact facts about the scene with the draft applied: scene length, camera view, and per item its visible window and resolved position at the given times (world units; graph dots also in graph coordinates; connectors as both ends; inCamera / outside for things that leave the camera view). Text lines list their segments with the index blink, surround and styling use; function series list when each curve draws and which one shows; camera clips where they end. A box around screen-pinned whole text lines on one frame reports pinned and, once those lines are measured, its drawn bounds { left, right, bottom, top } with padding (plus center, size, inCamera) where the camera shows it. textOverlaps lists text lines that overlap. New text is measured first when the measure server is on. Defaults: the items the draft touches, at the start / middle / end of each.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -92,7 +92,7 @@ export function loopToolSpecs(env: LoopToolEnv): LoopToolSpec[] {
     {
       name: 'review_scene',
       description:
-        'Look over the whole scene (draft applied) like a viewer and list what does not look right, with item ids and times: things partly off camera or text overlapping while on screen, colours too dark on the black background, English / Hebrew not wrapped for the line direction, long stretches where nothing happens, export errors. Times default to when each clip has entered and just before it leaves.',
+        'Look over the whole scene (draft applied) like a viewer and list what does not look right, with item ids and times: things partly off camera or text overlapping while on screen, colours too dark on the black background, English / Hebrew not wrapped for the line direction, right-to-left warnings (a backward arrow, a formula or inequality split into several $…$ pieces, a comma right after a digit), long stretches where nothing happens, export errors. Times default to when each clip has entered and just before it leaves.',
       inputSchema: {
         type: 'object',
         properties: { times: { type: 'array', items: { type: 'number' }, description: 'Optional scene times to check instead.' } },

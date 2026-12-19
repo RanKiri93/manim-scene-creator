@@ -1,13 +1,22 @@
 import type { ItemId, SceneItem } from '@/types/scene';
 import { exportManimCode } from '@/codegen/manimExporter';
-import { findBackwardArrows, findUnwrappedForeignRuns } from '@/lib/textDirectionLint';
+import { findBackwardArrows, findRtlTextRisks, findUnwrappedForeignRuns } from '@/lib/textDirectionLint';
 import { effectiveEnd, effectiveStart } from '@/lib/time';
 import type { DraftSession } from './draft';
 import { inspectDraft } from './inspect';
 
 /** One thing that does not look right, with where and when. */
 export interface ReviewFinding {
-  kind: 'offscreen' | 'textOverlap' | 'lowContrast' | 'unwrappedText' | 'backwardArrow' | 'idleGap' | 'exportError';
+  kind:
+    | 'offscreen'
+    | 'textOverlap'
+    | 'lowContrast'
+    | 'unwrappedText'
+    | 'backwardArrow'
+    | 'splitFormula'
+    | 'digitComma'
+    | 'idleGap'
+    | 'exportError';
   /** Items involved (one, or two for an overlap). */
   itemIds?: ItemId[];
   /** Scene time it was seen at, or the [from, to] of a gap. */
@@ -97,7 +106,8 @@ function idleGaps(scene: Map<ItemId, SceneItem>, session: DraftSession, sceneEnd
 /**
  * Look over the whole draft scene the way a viewer would: things off camera or overlapping when
  * they are on screen, colours too dark on the black background, English or Hebrew not wrapped
- * for the line's direction, long stalls, and export errors. Uses the same resolvers as
+ * for the line's direction, right-to-left risks the editor warns about (backward arrows, formulas
+ * split into pieces, a comma after a digit), long stalls, and export errors. Uses the same resolvers as
  * `inspect_scene` and `check_export`.
  */
 export function reviewScene(session: DraftSession, input: { times?: unknown } = {}): { findings: ReviewFinding[]; checkedTimes: number[]; sceneDurationSec: number } {
@@ -156,6 +166,14 @@ export function reviewScene(session: DraftSession, input: { times?: unknown } = 
       if (arrows.length) {
         const { command, replacement } = arrows[0]!;
         push({ kind: 'backwardArrow', itemIds: [item.id], message: `"${item.label || item.id}": ${command} stands alone between right-to-left words, so it points back at what came before; use ${replacement}.` });
+      }
+      // Advisory direction risks (the editor's hints): the first of each kind per line.
+      const risks = findRtlTextRisks(item.raw, item.baseDir ?? 'rtl');
+      for (const kind of ['splitFormula', 'digitComma'] as const) {
+        const mine = risks.filter((r) => r.kind === kind);
+        if (!mine.length) continue;
+        const more = mine.length > 1 ? ` (${mine.length - 1} more like it in this line)` : '';
+        push({ kind, itemIds: [item.id], message: `"${item.label || item.id}": ${mine[0]!.message}${more}` });
       }
     }
   }

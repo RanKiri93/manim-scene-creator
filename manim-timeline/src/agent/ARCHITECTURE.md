@@ -229,6 +229,8 @@ interface PreviewState {
 
 **`ensureTextLineSegments`** (added in `commit.ts`): when a `textLine` arrives with `raw` set but `segments: []`, it calls `parseSegments(raw, baseDir)` (`src/lib/textSegments.ts`) and `createSegmentStyle(...)` to populate the segments array before the item reaches the store. This mirrors `LineEditor.onRawChange` so that segment styling can be applied in a subsequent turn immediately after approval, without the user having to touch the LaTeX source field manually. Text segments default to `color: "#ffffff"`; math segments default to `color: defaults.mathColor` (`"#00FFFF"` by default).
 
+A pin survives this path: `commit.test.ts` (`commitActions — textLine screen pins`) runs `validateAgentResponse` → `commitActions` → the real store for a pinned CREATE (segments parsed, `pinnedToScreen: true`, a surrounding box inherits the pin without storing one), a raw edit that keeps the pin, an explicit unpin (`false` normalised to an explicit `undefined` key) with one undo restoring both, and a same-batch CREATE → UPDATE. During a loop the draft's text measurements are keyed by `textMeasureSourceKey` (`lib/textMeasure.ts`, stamped on results as `measureKey`): `loop/draft.ts` treats a line with a positive `textMeasureIssue` as unmeasured, a newly measured result replaces both box sets and drops the old preview, and `mergeTextLineUpdate` (`textDraft.ts`) clears stale geometry (via `withoutTextMeasure`) when the key changes, including a bold/italic-only edit, while position, timing, colour or an unchanged `raw` keep it. The base snapshot is never written to.
+
 The message's `actionsStatus` flips to `'approved'` and `activePreviewMessageId` is cleared. `rejectMessage(id)` flips to `'rejected'` without committing. The whole batch is **one undo entry**: `commitActions` pauses zundo, applies every action, resumes, and pushes the pre-batch state once (nothing is pushed when the batch changed nothing).
 
 ---
@@ -358,10 +360,20 @@ Real LLM responses are noisy. The validator has two responsibilities:
   answer that must pass every check, and doing nothing must fail every case (`practice.test.ts`). Each full run
   appends provider, model, a fingerprint of the prompt and tools, and the scores to the git-ignored
   `practice/history.jsonl`; the report names cases that got worse since the last run of that model.
+- Pinned summary box in `inspect_scene` (`loop/inspect.ts`): for an on-screen `surroundingRect` whose targets are all pinned,
+  whole-line, on one frame and measured, each time carries `bounds {left, right, bottom, top}`, `center`, `size`,
+  `inCamera` / `outside`. They come from `surroundPreviewBBoxManim` (ink offsets and `buff` once) plus the first
+  target's frame offset and the box's own move, then `screenPinMapping` for the sampled camera applied to both edges
+  (zoom scales the padding), as in `SceneCanvas.tsx`. Mixed pins, partial highlights, before the box appears and after
+  its exit give `pinned` only; unmeasured targets add a "not measured yet (ids)" note. A rectangle never goes through
+  `getItemBBox`. A `next_to` that refers to an item starting later does not stop inspection (duration is
+  placement-independent); `review_scene` reports it as `exportError`.
 - `review_scene({ times? })` (`loop/review.ts`): findings with item ids and times — `offscreen` and `textOverlap`
   (via `inspectDraft` at each clip's entered / leaving times), `lowContrast` (WCAG 3:1 on black), `unwrappedText`
   (`findUnwrappedForeignRuns`), `backwardArrow` (`findBackwardArrows`: a right-pointing arrow alone in its
-  `$…$` between right-to-left words), `idleGap` (≥ 4 s with no clip animating and no narration), `exportError`. The
+  `$…$` between right-to-left words), `splitFormula` and `digitComma` (`findRtlTextRisks` in `lib/textDirectionLint.ts`: a
+  formula split into adjacent `$…$` pieces in Hebrew, or a digit followed by a comma in Hebrew prose; one finding per
+  kind per line, with a count of further ones), `idleGap` (≥ 4 s with no clip animating and no narration), `exportError`. The
   panel's *Review* button sends `REVIEW_PROMPT`; recipe R23 fixes everything in one draft and reviews again.
 - Style notes: the project's `copilotNotes` (`MultiSceneProjectFile`, `useProjectScenesStore`) go into the payload
   as `projectNotes` (rule 15). A reply may carry `styleNote` (both schemas; in the loop `finish({ reply,
@@ -631,7 +643,11 @@ runTurn ─► runLoopTurn ─► DraftSession (request-time snapshot)
   drawables, `textOverlaps` between measured text lines, each text line's `segments` (index, text, math,
   colour), each function series' `curves` (when each n draws) and per time `showing`, and each camera
   clip's `endsAt` (centre and width). `inspect_scene` measures new text first when the host provides
-  `measureText`.
+  `measureText` (draft results are keyed by `textMeasureSourceKey`; a stale or contradicted base measurement is
+  measured again once, see §5.2). `review_scene` also reports `splitFormula` / `digitComma` (§7.0a), and the
+  `inspect_scene` / `review_scene` tool descriptions mention the pinned-box bounds and the direction warnings.
+  `lineStyle` in both schemas (`schemaFragments.ts`, one description) is top-level for `shape`, `graphPlot` and
+  `graphCurve`; a `graphFunctionSeries` uses `defaults.lineStyle` or `perN[n].lineStyle`.
 - **`loop/runAgentLoop.ts`.** At most `MAX_LOOP_STEPS` (10) model calls. Ends on `finish({reply})`, on a
   plain answer without tool calls, or at the limit (`stoppedEarly`, never auto-applied). Progress
   (`draftActions`, `loopLog`) goes to the store as tools run.

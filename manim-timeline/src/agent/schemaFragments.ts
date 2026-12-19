@@ -111,7 +111,12 @@ export const SHAPE_PROPERTIES = {
   arcAngleDeg: { type: 'number', description: 'shape curvedArrow: how much the arc turns between its ends, degrees (default 60; positive bulges to the right of start → end, negative to the left).' },
   braceLabel: { type: 'string', description: 'shape brace: text at the brace tip, written like a text line (Hebrew, math in $...$).' },
   braceLabelSize: { type: 'number', description: 'shape brace: label font size (default 32).' },
-  lineStyle: { type: 'string', enum: ['solid', 'dashed', 'dotted'], description: 'shape: outline style (default solid).' },
+  lineStyle: {
+    type: 'string',
+    enum: ['solid', 'dashed', 'dotted'],
+    description:
+      'Line style (default solid). Top-level for kind "shape" (its outline), "graphPlot" and "graphCurve". A graphFunctionSeries has no top-level lineStyle: use defaults.lineStyle for every curve, or perN[n].lineStyle for one n.',
+  },
   sides: { type: 'integer', description: 'shape regularPolygon: number of sides, 3–12 (a flat edge at the bottom).' },
   cornerRadius: { type: 'number', description: 'shape rectangle: rounded corners, in Manim units (0 = square corners).' },
 } as const;

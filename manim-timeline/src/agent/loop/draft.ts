@@ -1,4 +1,5 @@
 import type { AudioTrackItem, FrameDef, ItemId, MeasureResult, SceneDefaults, SceneItem, TextLineItem } from '@/types/scene';
+import { textMeasureIssue, textMeasureSourceKey, withoutTextMeasure } from '@/lib/textMeasure';
 import type { AgentAction } from '../types';
 import { validateAgentResponse, virtualStateAfter } from '../validate';
 import { resolveCameraRequests } from '../cameraRequests';
@@ -22,16 +23,25 @@ export type ProposeResult =
 /** Measures one text line with the measure server (null when it could not be measured). */
 export type MeasureText = (item: TextLineItem) => Promise<MeasureResult | null>;
 
-/** What a text line's measure depends on. */
-function measureKey(item: TextLineItem): string {
-  return JSON.stringify([
-    item.raw,
-    item.font,
-    item.fontSize,
-    item.baseDir ?? 'rtl',
-    item.englishFont ?? '',
-    item.segments.map((s) => [s.bold, s.italic]),
-  ]);
+/**
+ * A text line of the virtual scene with the geometry inspect may use: a provably stale measure
+ * (`textMeasureIssue`) is dropped first, then a draft measurement of the same source is filled in.
+ * A draft result replaces the measure and both box sets and drops any older preview picture.
+ */
+function withDraftMeasure(item: TextLineItem, measures: ReadonlyMap<string, MeasureResult | null>): TextLineItem {
+  const line = textMeasureIssue(item) ? withoutTextMeasure(item) : item;
+  if (line.measure) return line;
+  const key = textMeasureSourceKey(line);
+  const measure = measures.get(key);
+  if (!measure) return line;
+  return {
+    ...line,
+    measure: { ...measure, measureKey: key },
+    segmentMeasures: measure.segmentMeasures,
+    mathChildMeasures: measure.mathChildMeasures,
+    previewDataUrl: null,
+    measureError: null,
+  };
 }
 
 /**
@@ -43,7 +53,7 @@ export class DraftSession {
   private raw: unknown[] = [];
   private normalized: AgentAction[] = [];
   private lastWarnings: string[] = [];
-  /** Measures of draft text lines, by `measureKey`. Kept across proposals and resets. */
+  /** Measures of draft text lines, by `textMeasureSourceKey`. Kept across proposals and resets. */
   private measures = new Map<string, MeasureResult | null>();
 
   constructor(base: DraftBase) {
@@ -58,13 +68,16 @@ export class DraftSession {
     return this.lastWarnings;
   }
 
-  /** Items as they would be after the draft. */
+  /**
+   * Items as they would be after the draft. Text lines carry only geometry that matches their
+   * source (see `withDraftMeasure`); the base snapshot is never changed.
+   */
   scene(): Map<ItemId, SceneItem> {
     const scene = virtualStateAfter(this.base.items, this.base.audioItems, this.normalized, this.base.defaults).items;
     for (const [id, item] of scene) {
-      if (item.kind !== 'textLine' || item.measure) continue;
-      const measure = this.measures.get(measureKey(item));
-      if (measure) scene.set(id, { ...item, measure, segmentMeasures: measure.segmentMeasures, mathChildMeasures: measure.mathChildMeasures });
+      if (item.kind !== 'textLine') continue;
+      const line = withDraftMeasure(item, this.measures);
+      if (line !== item) scene.set(id, line);
     }
     return scene;
   }
@@ -87,7 +100,7 @@ export class DraftSession {
     const pending = new Map<string, TextLineItem>();
     for (const item of this.scene().values()) {
       if (item.kind !== 'textLine' || item.measure || !item.raw.trim()) continue;
-      const key = measureKey(item);
+      const key = textMeasureSourceKey(item);
       if (!this.measures.has(key)) pending.set(key, item);
     }
     await Promise.all(

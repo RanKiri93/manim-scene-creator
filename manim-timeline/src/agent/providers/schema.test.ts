@@ -79,6 +79,32 @@ describe('graph motion provider schema parity', () => {
     expect(gemini.item.properties.targets.items.properties).toHaveProperty('targetX');
     expect(gemini.item.properties.mode.enum).toContain('graphFollow');
   });
+
+  it('declares lineStyle once, identically, saying where it works (graph kinds top-level, series nested)', () => {
+    const actionItems = AGENT_CHAT_RESPONSE_JSON_SCHEMA.properties.actions.items as unknown as { anyOf: { properties: Record<string, { properties?: Record<string, unknown> }> }[] };
+    const gemini = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties;
+    const paths = [
+      actionItems.anyOf[0]!.properties.item!.properties!,
+      actionItems.anyOf[1]!.properties.updates!.properties!,
+      gemini.item.properties as Record<string, unknown>,
+      gemini.updates.properties as Record<string, unknown>,
+    ].map((schema) => schema.lineStyle as { type: string; enum: string[]; description: string });
+    for (const decl of paths) expect(decl).toEqual(paths[0]);
+    const decl = paths[0]!;
+    expect(decl.type).toBe('string');
+    expect(decl.enum).toEqual(['solid', 'dashed', 'dotted']);
+    expect(decl.description).toContain('default solid');
+    for (const kind of ['"shape"', '"graphPlot"', '"graphCurve"']) expect(decl.description).toContain(kind);
+    // Series: nested only, never a new top-level field.
+    expect(decl.description).toContain('graphFunctionSeries has no top-level lineStyle');
+    expect(decl.description).toContain('defaults.lineStyle');
+    expect(decl.description).toContain('perN[n].lineStyle');
+    // Gemini's nested series declarations use the same options.
+    const geminiItem = gemini.item.properties as unknown as { defaults: { properties: { lineStyle: { enum: string[] } } }; perN: { description: string } };
+    expect(geminiItem.defaults.properties.lineStyle.enum).toEqual(decl.enum);
+    expect(geminiItem.perN.description).toContain('lineStyle');
+    expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/"(oneOf|anyOf|const|additionalProperties|\$schema)"/);
+  });
 });
 
 describe('connector provider schema parity', () => {

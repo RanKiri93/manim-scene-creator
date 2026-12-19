@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createAxes, defaultSceneDefaults } from '@/store/factories';
+import { createAxes, createSegmentStyle, createTextLine, defaultSceneDefaults } from '@/store/factories';
+import { parseSegments } from '@/lib/textSegments';
+import { textMeasureSourceKey } from '@/lib/textMeasure';
 import type { FrameDef, ItemId, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
 import { validateAgentResponse } from '../validate';
 import { RECIPES_SECTION } from '../recipes';
@@ -261,6 +263,173 @@ describe('Whole proof (R25)', () => {
     // The chain row's centre is below the box's padded bottom but its top is not.
     expect(row('c1').center[1]).toBeLessThan(boxBottom);
     expect(ext('c1').top).toBeGreaterThan(boxBottom);
+    // inspect reports the box's own drawn bounds, padding included, matching the target-edge oracle.
+    const sb = row('sb') as Row & { bounds: { left: number; right: number; bottom: number; top: number } };
+    expect(sb.bounds.right - cam).toBeCloseTo(-1.591, 3);
+    expect(sb.bounds.bottom).toBeCloseTo(1.88, 3);
+    expect(sb.bounds.right).toBeCloseTo(boxRight, 3);
+    expect(sb.bounds.bottom).toBeCloseTo(boxBottom, 3);
+    expect(sb.bounds.left).toBeCloseTo(Math.min(ext('s1').left, ext('s2').left) - 0.22, 3);
+    expect(sb.bounds.left - cam).toBeCloseTo(-7.111 + 0.3 - 0.22, 2);
+    expect(sb.bounds.top).toBeCloseTo(3 + 0.3 + 0.22, 3);
+    expect(sb.center).toEqual([+((sb.bounds.left + sb.bounds.right) / 2).toFixed(3), +((sb.bounds.bottom + sb.bounds.top) / 2).toFixed(3)]);
+    expect(sb.size[0]).toBeCloseTo(5 + 0.44, 3);
+    expect(sb.size[1]).toBeCloseTo(3.52 - 1.88, 3);
+    expect(sb).toMatchObject({ pinned: true, inCamera: true });
+  });
+
+  describe('pinned summary box bounds', () => {
+    type Bounds = { left: number; right: number; bottom: number; top: number };
+    type BoxRow = Row & { onScreen: boolean; bounds?: Bounds };
+    const inked = (width: number, offX: number, offY: number): MeasureResult => ({ ...measured(width), offsetInkX: offX, offsetInkY: offY });
+    const fixture = () => [
+      line('s1', '\\textbf{טענה:} $f$ רציפה', { frameId: 'home', pinnedToScreen: true, posSteps: at(3) }),
+      line('s2', '$\\Longleftarrow$ קיימת נקודה שבה $f$ מקבלת מקסימום', { frameId: 'home', pinnedToScreen: true, posSteps: at(2.4) }),
+      line('free', 'שורה על הלוח', { frameId: 'home', posSteps: at(0) }),
+      rect('sb', ['s1', 's2']),
+      rect('mix', ['s1', 'free']),
+    ];
+    const measures: Record<string, MeasureResult> = { s1: inked(2, 0.1, -0.05), s2: inked(5, -0.2, 0.04), free: measured(3) };
+    const measureText = async (item: TextLineItem) => measures[item.id] ?? null;
+
+    it('maps ink offsets and padding through a half-width zoom (oracle from the target rows)', async () => {
+      const s = session();
+      expect(s.propose([
+        ...fixture(),
+        { action: 'CREATE', item: { id: 'zoom', kind: 'camera_move', label: 'zoom', startTime: 2, duration: 1, targetMode: 'region', region: { left: -1, right: 6.111, bottom: -2, top: 2 } } },
+      ])).toMatchObject({ ok: true });
+      // Just the box: its targets are measured anyway.
+      const facts = await inspect(s, { itemIds: ['sb'], times: [4] }, { measureText });
+      const pose = facts.camera[0];
+      const k = pose.width / 14.222;
+      expect(k).toBeCloseTo(0.5, 2);
+      const box = facts.items[0].at[0] as BoxRow;
+      expect(box.pinned).toBe(true);
+      const rows = await inspect(s, { itemIds: ['s1', 's2'], times: [4] }, { measureText });
+      const target = (id: 's1' | 's2') => {
+        const r = rows.items.find((it: { id: string }) => it.id === id).at[0] as Row;
+        const cx = r.center[0] + k * measures[id]!.offsetInkX;
+        const cy = r.center[1] + k * measures[id]!.offsetInkY;
+        return { left: cx - r.size[0] / 2, right: cx + r.size[0] / 2, bottom: cy - r.size[1] / 2, top: cy + r.size[1] / 2 };
+      };
+      const [a, b] = [target('s1'), target('s2')];
+      const pad = 0.22 * k;
+      expect(box.bounds!.left).toBeCloseTo(Math.min(a.left, b.left) - pad, 2);
+      expect(box.bounds!.right).toBeCloseTo(Math.max(a.right, b.right) + pad, 2);
+      expect(box.bounds!.bottom).toBeCloseTo(Math.min(a.bottom, b.bottom) - pad, 2);
+      expect(box.bounds!.top).toBeCloseTo(Math.max(a.top, b.top) + pad, 2);
+      // Same place on screen as on the home frame: (x − camera centre) / k.
+      expect((box.bounds!.right - pose.center[0]) / k).toBeCloseTo(-7.111 + 0.3 + 5 - 0.2 + 0.22, 2);
+      expect(box.size[0]).toBeCloseTo(box.bounds!.right - box.bounds!.left, 3);
+      // s2's ink sits 0.2 left of its box, so ink − 0.22 padding pokes past the 0.3 margin: reported.
+      expect((box.bounds!.left - pose.center[0]) / k).toBeCloseTo(-7.111 + 0.3 - 0.2 - 0.22, 2);
+      expect(box).toMatchObject({ inCamera: false, outside: ['left'] });
+    });
+
+    it('omits bounds it cannot verify: mixed pins, before it appears, after its exit, unmeasured targets', async () => {
+      const s = session();
+      expect(s.propose([
+        ...fixture(),
+        line('s3', 'שורה נעוצה בלי מדידה', { frameId: 'home', pinnedToScreen: true, posSteps: at(1.5) }),
+        rect('sb3', ['s3']),
+        { action: 'CREATE', item: { id: 'out', kind: 'exit_animation', label: 'out', startTime: 5, duration: 0.5, targets: [{ targetId: 'sb', animStyle: 'fade_out' }] } },
+      ])).toMatchObject({ ok: true });
+      const facts = await inspect(s, { itemIds: ['sb', 'mix', 'sb3'], times: [0.5, 3, 6] }, { measureText });
+      const [before, during, after] = rowsOf(facts, 'sb') as BoxRow[];
+      expect(before).toMatchObject({ onScreen: false, pinned: true });
+      expect(before).not.toHaveProperty('bounds');
+      expect(during!.bounds).toBeDefined();
+      expect(after).toMatchObject({ onScreen: false });
+      expect(after).not.toHaveProperty('bounds');
+      for (const r of rowsOf(facts, 'mix') as BoxRow[]) {
+        expect(r.pinned).toBeUndefined();
+        expect(r).not.toHaveProperty('bounds');
+      }
+      const sb3 = facts.items.find((it: { id: string }) => it.id === 'sb3');
+      expect(sb3.note).toBe('not measured yet (s3): no bounds for the box');
+      for (const r of sb3.at as BoxRow[]) {
+        expect(r.pinned).toBe(true);
+        expect(r).not.toHaveProperty('bounds');
+        expect(r).not.toHaveProperty('size');
+      }
+    });
+  });
+
+  describe('draft text geometry', () => {
+    const SOURCE = '\\textbf{טענה:} $n$ זוגי';
+    /** A base line measured for its current source, with an older preview picture. */
+    function baseLine(id: string, raw = SOURCE, key?: string): TextLineItem {
+      const defaults = defaultSceneDefaults();
+      const t = createTextLine(defaults, 0);
+      Object.assign(t, { id, label: id, raw, posSteps: at(2, 'RIGHT') });
+      t.segments = parseSegments(raw, 'rtl').map((p) => createSegmentStyle(p.text, p.isMath, defaults));
+      t.measure = { ...measured(3), measureKey: key ?? textMeasureSourceKey(t) };
+      t.previewDataUrl = 'data:image/png;base64,old';
+      t.segmentMeasures = [{ isMath: false }, { isMath: true }, { isMath: false }] as never;
+      return t;
+    }
+    function counting(width = 4) {
+      const asked: string[] = [];
+      const fn = async (item: TextLineItem) => {
+        asked.push(item.raw);
+        return { ...measured(width), segmentMeasures: [{ isMath: false }, { isMath: true }, { isMath: false }] as never };
+      };
+      return { asked, fn };
+    }
+    const width = (facts: { items: { id: string; at: Row[] }[] }, id: string) => rowsOf(facts, id)[0]!.size[0];
+
+    it('remeasures a same-count source edit once, replacing the boxes and dropping the old preview', async () => {
+      const base = baseLine('L');
+      const s = session([base]);
+      const before = structuredClone(base);
+      expect(s.propose([{ action: 'UPDATE', itemId: 'L', updates: { raw: '\\textbf{טענה:} $m$ זוגי' } }])).toMatchObject({ ok: true });
+      expect((s.scene().get('L') as TextLineItem).measure).toBeNull();
+      const m = counting();
+      const facts = await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      expect(m.asked).toEqual(['\\textbf{טענה:} $m$ זוגי']);
+      expect(width(facts, 'L')).toBe(4);
+      const L = s.scene().get('L') as TextLineItem;
+      expect(L.previewDataUrl).toBeNull();
+      expect(L.segmentMeasures).toHaveLength(3);
+      expect(L.measure!.measureKey).toBe(textMeasureSourceKey(L));
+      // The real scene is untouched.
+      expect(base).toEqual(before);
+      expect(s.base.items.get('L')).toBe(base);
+    });
+
+    it('remeasures a bold-only edit once and reuses geometry for a position or colour edit', async () => {
+      const s = session([baseLine('L')]);
+      expect(s.propose([{ action: 'UPDATE', itemId: 'L', updates: { posSteps: at(1, 'RIGHT') } }])).toMatchObject({ ok: true });
+      const m = counting();
+      let facts = await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      expect(m.asked).toEqual([]);
+      expect(width(facts, 'L')).toBe(3);
+      expect((s.scene().get('L') as TextLineItem).previewDataUrl).toBe('data:image/png;base64,old');
+
+      expect(s.propose([{ action: 'UPDATE', itemId: 'L', updates: { raw: SOURCE, segments: [{}, { color: '#FFA94D' }] } }])).toMatchObject({ ok: true });
+      facts = await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      expect(m.asked).toEqual([]);
+      expect(width(facts, 'L')).toBe(3);
+
+      expect(s.propose([{ action: 'UPDATE', itemId: 'L', updates: { raw: SOURCE, segments: [{ bold: true }] } }])).toMatchObject({ ok: true });
+      expect((s.scene().get('L') as TextLineItem).measure).toBeNull();
+      facts = await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      expect(m.asked).toEqual([SOURCE]);
+      expect(width(facts, 'L')).toBe(4);
+    });
+
+    it('treats a base line measured for another source as unmeasured, honestly', async () => {
+      const s = session([baseLine('L', SOURCE, 'measured for something else')]);
+      let facts = await inspect(s, { itemIds: ['L'], times: [0.5] });
+      expect(facts.items[0].note).toMatch(/not measured/);
+      const m = counting();
+      facts = await inspect(s, { itemIds: ['L'], times: [0.5] }, { measureText: m.fn });
+      expect(m.asked).toEqual([SOURCE]);
+      expect(width(facts, 'L')).toBe(4);
+      expect(facts.items[0].note).toBeUndefined();
+    });
   });
 
   it('lines tags up from the row that reaches farthest left, even when it is narrower', async () => {

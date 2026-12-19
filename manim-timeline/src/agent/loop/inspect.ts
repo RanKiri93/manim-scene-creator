@@ -1,4 +1,5 @@
-import type { GraphFunctionSeriesItem, ItemId, SceneItem, TextLineItem } from '@/types/scene';
+import type { GraphFunctionSeriesItem, ItemId, SceneItem, SurroundingRectItem, TextLineItem } from '@/types/scene';
+import { surroundPreviewBBoxManim } from '@/lib/surroundCanvasPreview';
 import { functionSeriesChildStartOffset, functionSeriesIndices, resolveFunctionSeriesN } from '@/types/scene';
 import { FRAME_H, FRAME_W } from '@/lib/constants';
 import { cameraPoseAtTime } from '@/lib/camera';
@@ -84,6 +85,51 @@ function placedBox(
   w *= m.scale;
   h *= m.scale;
   return { world, w, h, pinned: true };
+}
+
+/**
+ * Whether inspect can report where a screen-pinned summary box is drawn: every target a whole
+ * text line (no segment or matrix highlight), on one frame. `missing` lists targets without a
+ * measured size (their bounds would be placeholders).
+ */
+function pinnedSummaryBox(
+  item: SurroundingRectItem,
+  scene: Map<ItemId, SceneItem>,
+  startFrameId: ItemId | null,
+): { lines: TextLineItem[]; missing: ItemId[] } | null {
+  if (!isPinnedToScreen(item, scene)) return null;
+  if (item.segmentIndices?.length || item.cells?.length || item.mark === 'strike') return null;
+  const lines = item.targetIds.map((id) => scene.get(id));
+  if (!lines.every((t): t is TextLineItem => t?.kind === 'textLine')) return null;
+  const frameOf = (t: TextLineItem) => t.frameId ?? startFrameId;
+  if (new Set(lines.map(frameOf)).size !== 1) return null;
+  return { lines, missing: lines.filter((t) => !t.measure).map((t) => t.id) };
+}
+
+/**
+ * Where a measured, screen-pinned summary box is drawn at `time`, padding included, mirroring the
+ * canvas: the union of its targets' ink boxes plus `buff` (`surroundPreviewBBoxManim`), shifted by
+ * the first target's frame and the box's own moves, then mapped through the pin for the camera
+ * there (both edges, so a zoom scales the padding too). Null when the box is not drawn then.
+ */
+function pinnedSummaryBounds(
+  item: SurroundingRectItem,
+  first: TextLineItem,
+  scene: Map<ItemId, SceneItem>,
+  session: DraftSession,
+  time: number,
+): Rect | null {
+  const { startFrameId } = session.base;
+  if (!startFrameId) return null;
+  const local = surroundPreviewBBoxManim(item, scene, time, new Set());
+  if (!local) return null;
+  const frames = session.frames();
+  const fc = frameCenterById(frames, first.frameId ?? startFrameId);
+  const ta = targetAnimPreviewAccum(item.id, time, scene);
+  const m = screenPinMapping(fc, cameraPoseAtTime(time, scene, frames, startFrameId));
+  const x = (v: number) => m.scale * (v + fc.x + ta.dx) + m.dx;
+  const y = (v: number) => m.scale * (v + fc.y + ta.dy) + m.dy;
+  return { left: x(local.left), right: x(local.right), bottom: y(local.bottom), top: y(local.top) };
 }
 
 function rectOf(center: { x: number; y: number }, w: number, h: number): Rect {
@@ -217,6 +263,10 @@ function itemFacts(
       facts.field = fieldFacts(item, axes?.kind === 'axes' ? axes : undefined);
     }
   }
+  const summary = item.kind === 'surroundingRect' ? pinnedSummaryBox(item, scene, session.base.startFrameId) : null;
+  if (summary?.missing.length) {
+    facts.note = `not measured yet (${summary.missing.join(', ')}): no bounds for the box`;
+  }
   facts.at = times.map((time) => {
     const row: Record<string, unknown> = { t: time, onScreen: time >= start && time < end };
     if (item.kind === 'graphArea' && item.mode.areaKind === 'riemann') {
@@ -285,6 +335,20 @@ function itemFacts(
     }
     // A surrounding rectangle follows its targets: pinned when all of them are.
     if (item.kind === 'surroundingRect' && isPinnedToScreen(item, scene)) row.pinned = true;
+    if (item.kind === 'surroundingRect' && summary && !summary.missing.length && row.onScreen) {
+      const b = pinnedSummaryBounds(item, summary.lines[0]!, scene, session, time);
+      if (b) {
+        row.bounds = { left: r3(b.left), right: r3(b.right), bottom: r3(b.bottom), top: r3(b.top) };
+        row.center = [r3((b.left + b.right) / 2), r3((b.bottom + b.top) / 2)];
+        row.size = [r3(b.right - b.left), r3(b.top - b.bottom)];
+        const cam = cameraRect(session, scene, time);
+        if (cam) {
+          const sides = outsideSides(b, cam);
+          row.inCamera = sides.length === 0;
+          if (sides.length) row.outside = sides;
+        }
+      }
+    }
     if (!('posSteps' in item)) return row;
     const { world, w, h, pinned } = placedBox(item, scene, session, time);
     row.center = pt(world);

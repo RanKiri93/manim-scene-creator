@@ -78,6 +78,49 @@ describe('review_scene', () => {
     expect(found[0]!.message).toContain('\\Longleftarrow');
   });
 
+  it("reports the editor's right-to-left warnings on the right line, and none for safe forms", () => {
+    const ltr = text('ltr', '$n^2$${}={}$$4k^2$', 0, -2, 4);
+    ltr.baseDir = 'ltr';
+    const s = session([
+      text('split', String.raw`מההערכה נקבל $d$ $\le$ $\frac{1}{2} d$.`, 0, 3, 0),
+      text('comma', 'בנקודה 1, הערך קטן מ־2.', 0, 2, 0.8),
+      text('intact', String.raw`מההערכה נקבל $d \le \frac{1}{2} d$.`, 0, 1, 1.6),
+      text('factors', 'לכן \\en{$p(x) ={}$$(x-a)^k$${}q(x)$} עבור פולינום $q$', 0, 0, 2.4),
+      text('enIneq', String.raw`לכן \en{$d$$\le \frac{1}{2} d$} תמיד`, 0, -1, 3.2),
+      ltr,
+    ]);
+    const found = reviewScene(s).findings.filter((f) => f.kind === 'splitFormula' || f.kind === 'digitComma');
+    expect(found.map((f) => [f.kind, f.itemIds])).toEqual([
+      ['splitFormula', ['split']],
+      ['digitComma', ['comma']],
+      ['splitFormula', ['enIneq']],
+    ]);
+    expect(found[0]!.message).toMatch(/^"split": .*one \$…\$/);
+    expect(found[0]!.message).toContain("an inequality's sides swap");
+    expect(found[1]!.message).toContain('“1,”');
+    expect(found[2]!.message).toContain('even inside \\en{…}');
+  });
+
+  it('reports a line placed next to a later one as an export problem; review and inspect still finish', async () => {
+    const early = text('early', 'מוקדמת', 0, 0, 0);
+    early.duration = 2;
+    early.posSteps = [{ kind: 'next_to', refKind: 'line', refId: 'later', dir: 'DOWN', buff: 0.3, alignedEdge: null, refSegmentIndex: null, selfSegmentIndex: null, bounds: null }];
+    const later = text('later', 'מאוחרת', 0, 2, 5);
+    later.duration = 2;
+    const s = session([early, later]);
+    const review = reviewScene(s);
+    expect(review.sceneDurationSec).toBe(7);
+    const exportError = review.findings.find((f) => f.kind === 'exportError');
+    expect(exportError?.message).toMatch(/cycle/);
+    expect(exportError?.message).toContain('early');
+    expect(exportError?.message).toContain('later');
+    const inspect = await runLoopTool({ id: 'i', name: 'inspect_scene', input: { itemIds: ['early'], times: [1] } }, s, {});
+    expect(inspect.result.isError).toBeFalsy();
+    expect(JSON.parse(inspect.result.text).sceneDurationSec).toBe(7);
+    const review2 = await runLoopTool({ id: 'r', name: 'review_scene', input: {} }, s, {});
+    expect(review2.result.isError).toBeFalsy();
+  });
+
   it('finds nothing in a clean scene, and is a loop tool the prompt teaches', async () => {
     const s = session([text('t1', 'שלום', 0, 2, 0), text('t2', 'עולם', 0, 0, 0.8)]);
     expect(reviewScene(s).findings).toEqual([]);
