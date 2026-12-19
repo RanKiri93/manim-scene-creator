@@ -1,5 +1,6 @@
 import type { AxesItem, GraphCurveItem, GraphDotItem, GraphPlotItem, ItemId, SceneItem, TargetAnimationItem } from '@/types/scene';
 import { effectiveStart } from '@/lib/time';
+import { manimSmooth } from '@/lib/axesCreatePlan';
 
 export const GRAPH_MOTION_START_TOLERANCE = 1e-4;
 export const GRAPH_MOTION_INTERVAL_SAMPLES = 128;
@@ -101,6 +102,16 @@ export function resolveAttachedGraphDot(dot: GraphDotItem, items: readonly Scene
   } catch { return { point: { x: dot.dot.dx, y: dot.dot.dy }, error: `Could not evaluate curve ${curve.id}.`, warnings: [] }; }
 }
 
+/**
+ * Eased progress of a Move-along-graph row, as the export plays it (`UpdateFromAlphaFunc` with
+ * `rate_func=linear` or `rate_func=smooth`): linear, or Manim's `smooth` exactly (`manimSmooth`,
+ * sigmoid with inflection 10). Used by the dot position and its trail.
+ */
+export function graphFollowEase(easing: string | undefined, progress: number): number {
+  const p = Math.max(0, Math.min(1, progress));
+  return easing === 'linear' ? p : manimSmooth(p);
+}
+
 export function graphFollowClipsForDot(items: readonly SceneItem[], dotId: ItemId): { clip: TargetAnimationItem; row: NonNullable<TargetAnimationItem['targets'][number]> }[] {
   return items.filter((item): item is TargetAnimationItem => item.kind === 'target_animation' && item.mode === 'graphFollow')
     .flatMap((clip) => clip.targets.filter((row) => row.targetId === dotId).map((row) => ({ clip, row })))
@@ -158,7 +169,7 @@ export function resolveGraphDotPosition(args: { dot: GraphDotItem; items: readon
       previous = sample;
     }
     const progress = clip.duration <= 0 ? 1 : Math.max(0, Math.min(1, (time - clip.startTime) / clip.duration));
-    const eased = row.easing === 'linear' ? progress : progress * progress * (3 - 2 * progress);
+    const eased = graphFollowEase(row.easing, progress);
     const table = row.speed === 'constant'
       ? graphFollowArcTable((p) => functionMode ? { x: p, y: evaluateGraphY(plot!, p) } : evaluateCurvePoint(curve!, p), parameter, target!, axes)
       : null;

@@ -1,11 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { graphFollowArcTable, parameterAtArcFraction, resolveGraphDotPosition, graphMotionConflicts, graphProjectionGuides, resolveGraphFollowSelection, graphFollowMinimumStartTime, graphFollowStartTimeError, isGraphFollowTarget } from '@/lib/graphMotion';
+import { graphFollowArcTable, graphFollowEase, parameterAtArcFraction, resolveGraphDotPosition, graphMotionConflicts, graphProjectionGuides, resolveGraphFollowSelection, graphFollowMinimumStartTime, graphFollowStartTimeError, isGraphFollowTarget } from '@/lib/graphMotion';
 import type { AxesItem, GraphCurveItem, GraphDotItem, GraphPlotItem, SceneItem, TargetAnimationItem } from '@/types/scene';
 
 const dot: GraphDotItem = { kind: 'graphDot', id: 'd', axesId: 'a', dot: { id: 'd', dx: 0, dy: 0, color: '#fff', radius: .1, label: '', labelDir: 'UP' }, label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1, posSteps: [] };
 const plot: GraphPlotItem = { kind: 'graphPlot', id: 'p', axesId: 'a', fn: { id: 'f', jsExpr: 'x*x', pyExpr: 'x**2', color: '#fff', label: '' }, xDomain: null, strokeWidth: 1, label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1, posSteps: [] };
 const axes: AxesItem = { kind: 'axes', id: 'a', xRange: [-2, 2, 1], yRange: [-2, 4, 1], xLabel: '', yLabel: '', includeNumbers: false, includeTip: false, scaleX: 1, scaleY: 1, label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1, posSteps: [] };
 const clip: TargetAnimationItem = { kind: 'target_animation', id: 'c', label: '', layer: 0, mode: 'graphFollow', startTime: 1, duration: 2, targets: [{ targetId: 'd', graphPlotId: 'p', targetX: 2, easing: 'linear' }] };
+describe('graphFollowEase (Manim smooth, inflection 10)', () => {
+  // manim/utils/rate_functions.py: smooth(t) = (sigmoid(10 (t - 0.5)) - sigmoid(-5)) / (1 - 2 sigmoid(-5))
+  it('matches the Manim formula at known points and hits the endpoints exactly', () => {
+    expect(graphFollowEase('smooth', 0)).toBe(0);
+    expect(graphFollowEase('smooth', 1)).toBe(1);
+    expect(graphFollowEase('smooth', 0.25)).toBeCloseTo(0.0701037, 6);
+    expect(graphFollowEase('smooth', 0.5)).toBeCloseTo(0.5, 12);
+    expect(graphFollowEase('smooth', 0.75)).toBeCloseTo(0.9298963, 6);
+    // Not smoothstep (0.15625 at 0.25).
+    expect(graphFollowEase('smooth', 0.25)).not.toBeCloseTo(0.15625, 2);
+    expect(graphFollowEase(undefined, 0.25)).toBeCloseTo(0.0701037, 6);
+  });
+
+  it('linear stays linear and progress is clamped', () => {
+    expect(graphFollowEase('linear', 0.25)).toBe(0.25);
+    expect(graphFollowEase('smooth', -1)).toBe(0);
+    expect(graphFollowEase('smooth', 2)).toBe(1);
+  });
+
+  it('moves the dot by Manim smooth mid-clip, and exactly to the ends at the clip boundaries', () => {
+    const smoothClip: TargetAnimationItem = { ...clip, targets: [{ targetId: 'd', graphPlotId: 'p', targetX: 2, easing: 'smooth' }] };
+    const at = (t: number) => resolveGraphDotPosition({ dot, items: [dot, axes, plot, smoothClip], time: t });
+    // Clip runs 1 → 3 s from x = 0 to x = 2; at 1.5 s the progress is 0.25.
+    expect(at(1.5).point.x).toBeCloseTo(2 * 0.0701037, 6);
+    expect(at(2.5).point.x).toBeCloseTo(2 * 0.9298963, 6);
+    // Export reads only these two instants; they are unchanged by the easing.
+    expect(at(1).point).toEqual({ x: 0, y: 0 });
+    expect(at(3).point).toEqual({ x: 2, y: 4 });
+  });
+});
+
 describe('graphFollow resolver', () => {
   it('moves at a constant on-screen speed when the row asks for it', () => {
     const steady = { ...clip, targets: [{ ...clip.targets[0]!, targetX: 2, speed: 'constant' as const }] };

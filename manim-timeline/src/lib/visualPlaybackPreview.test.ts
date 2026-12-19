@@ -3,6 +3,7 @@ import type { AudioTrackItem, ImageItem, ItemId, SceneItem, TextLineItem } from 
 import { createAxes, createBlinkAnimation, createCameraMove, createExitAnimation, createFrame, createGraphDotItem, createImageItem, createTextLine, createTargetAnimation, defaultSceneDefaults } from '@/store/factories';
 import {
   activeTextTransformForLine,
+  blinkEnvelope,
   blinkPreviewForTarget,
   cameraOffsetAtTime,
   cameraPosePreviewAtTime,
@@ -15,6 +16,7 @@ import {
   targetAnimPreviewAccum,
   textIntroSegmentStates,
 } from './visualPlaybackPreview';
+import { manimSmooth } from './axesCreatePlan';
 import type { GraphCurveItem, GraphDotItem, GraphPlotItem, TargetAnimationItem } from '@/types/scene';
 function mapOf(...items: SceneItem[]): Map<ItemId, SceneItem> {
   return new Map(items.map((it) => [it.id, it]));
@@ -126,19 +128,26 @@ describe('textIntroSegmentStates', () => {
     expect(states[1]!.progress).toBe(0);
   });
 
-  it('exposes eased visual progress while raw timing progress stays linear', () => {
+  it('paces Write linearly (Manim Write default rate_func=linear) and FadeIn with Manim smooth', () => {
     const item = line('line1', 1);
     const items = mapOf(item);
 
     // First segment animates over [1, 2): raw progress is linear in time.
     const quarter = textIntroSegmentStates(item, 1.25, items);
     expect(quarter[0]!.progress).toBeCloseTo(0.25);
-    expect(quarter[0]!.visualProgress).toBeCloseTo(0.15625);
-    expect(quarter[0]!.visualProgress).toBeLessThan(quarter[0]!.progress);
+    // Export plays `Write(...)` with no rate_func: Manim 0.20.1 defaults Write to linear.
+    expect(quarter[0]!.visualProgress).toBeCloseTo(0.25, 12);
     expect(quarter[1]!.progress).toBe(0);
 
-    // Fixed points of the easing are exact.
-    const half = textIntroSegmentStates(item, 1.5, items);
+    // `FadeIn` keeps Animation's default `smooth`: 0.0701037 at a quarter.
+    const fade = { ...item, animStyle: 'fade_in' as const };
+    const fq = textIntroSegmentStates(fade, 1.25, mapOf(fade));
+    expect(fq[0]!.progress).toBeCloseTo(0.25);
+    expect(fq[0]!.visualProgress).toBeCloseTo(0.0701037, 6);
+    expect(fq[0]!.opacity).toBeCloseTo(0.0701037, 6);
+
+    // Halfway is 0.5 either way.
+    const half = textIntroSegmentStates(fade, 1.5, mapOf(fade));
     expect(half[0]!.progress).toBeCloseTo(0.5);
     expect(half[0]!.visualProgress).toBeCloseTo(0.5);
   });
@@ -159,10 +168,10 @@ describe('textIntroSegmentStates', () => {
     expect(duringWait[1]!.progress).toBe(0);
     expect(duringWait[1]!.visible).toBe(false);
 
-    // Segment 1 starts at t = 1.5 with eased visual progress.
+    // Segment 1 starts at t = 1.5 (written, so linear like Manim's Write).
     const duringSecond = textIntroSegmentStates(item, 1.75, items);
     expect(duringSecond[1]!.progress).toBeCloseTo(0.25);
-    expect(duringSecond[1]!.visualProgress).toBeCloseTo(0.15625);
+    expect(duringSecond[1]!.visualProgress).toBeCloseTo(0.25);
   });
 });
 
@@ -174,8 +183,8 @@ describe('graphDotIntroOpacity', () => {
     dot.dot.label = 'P';
     const items = mapOf(axes, dot);
     expect(graphDotIntroOpacity(dot, 0.9, items)).toBe(0);
-    // Quarter through the 2 s intro: Manim-smooth, not linear.
-    expect(graphDotIntroOpacity(dot, 1.5, items)).toBeCloseTo(0.15625);
+    // Quarter through the 2 s intro: Manim smooth (FadeIn), not linear.
+    expect(graphDotIntroOpacity(dot, 1.5, items)).toBeCloseTo(0.0701037, 6);
     expect(graphDotIntroOpacity(dot, 2, items)).toBeCloseTo(0.5);
     // The label is written inside the clip: fully in at the clip end, not a second later.
     expect(graphDotIntroOpacity(dot, 3, items)).toBe(1);
@@ -216,7 +225,7 @@ describe('imageIntroOpacity', () => {
     const items = mapOf(item);
 
     // Quarter through the 2 s FadeIn: eased, not linear.
-    expect(imageIntroOpacity(item, 1.5, items)).toBeCloseTo(0.15625);
+    expect(imageIntroOpacity(item, 1.5, items)).toBeCloseTo(0.0701037, 6);
     expect(imageIntroOpacity(item, 1.5, items)).toBeLessThan(0.25);
 
     // Fixed easing point halfway through.
@@ -253,11 +262,12 @@ describe('manimSmoothProgress', () => {
     expect(manimSmoothProgress(1)).toBe(1);
   });
 
-  it('eases in-out: slower than linear early, faster than linear late', () => {
-    expect(manimSmoothProgress(0.25)).toBeCloseTo(0.15625);
-    expect(manimSmoothProgress(0.25)).toBeLessThan(0.25);
-    expect(manimSmoothProgress(0.75)).toBeCloseTo(0.84375);
-    expect(manimSmoothProgress(0.75)).toBeGreaterThan(0.75);
+  it('is Manim smooth exactly, not smoothstep', () => {
+    // manim/utils/rate_functions.py: smooth(t) = (sigmoid(10 (t - 0.5)) - sigmoid(-5)) / (1 - 2 sigmoid(-5)).
+    // Earlier this was smoothstep (0.15625 / 0.84375), which put the preview ahead of the video.
+    expect(manimSmoothProgress(0.25)).toBeCloseTo(0.0701037, 6);
+    expect(manimSmoothProgress(0.75)).toBeCloseTo(0.9298963, 6);
+    expect(manimSmoothProgress(0.25)).toBe(manimSmooth(0.25));
   });
 
   it('is monotonic and clamps out-of-range input', () => {
@@ -373,6 +383,30 @@ describe('exitPreviewForTarget', () => {
     expect(state?.opacity).toBe(1);
     expect(exitPreviewForTarget(item.id, 5, items)).toBeNull();
   });
+
+  // Export: FadeOut / ShrinkToCenter / Uncreate with no rate_func. FadeOut and ShrinkToCenter use
+  // Manim `smooth`; Uncreate sets reverse_rate_function=True, so what is left is smooth(1 - alpha).
+  // A quarter in: smooth(0.25) = 0.0701037, so 0.9298963 is left (linear would leave 0.75).
+  it('eases fade, shrink and uncreate like Manim while progress stays linear', () => {
+    const item = line('line1', 0);
+    const at = (style: 'fade_out' | 'shrink_to_center' | 'uncreate') => {
+      const exit = createExitAnimation([item.id], 3, 2);
+      exit.targets[0]!.animStyle = style;
+      return exitPreviewForTarget(item.id, 3.5, mapOf(item, exit))!;
+    };
+    const fade = at('fade_out');
+    expect(fade.progress).toBeCloseTo(0.25, 12);
+    expect(fade.opacity).toBeCloseTo(0.9298963, 6);
+    expect(fade.scale).toBe(1);
+    const shrink = at('shrink_to_center');
+    expect(shrink.scale).toBeCloseTo(0.9298963, 6);
+    expect(shrink.opacity).toBe(1);
+    const uncreate = at('uncreate');
+    expect(uncreate.progress).toBeCloseTo(0.25, 12);
+    expect(uncreate.opacity).toBeCloseTo(manimSmooth(0.75), 12);
+    expect(uncreate.opacity).toBeCloseTo(0.9298963, 6);
+    expect(uncreate.scale).toBeCloseTo(0.9298963, 6);
+  });
 });
 
 describe('blinkPreviewForTarget', () => {
@@ -401,6 +435,25 @@ describe('blinkPreviewForTarget', () => {
 
     const late = blinkPreviewForTarget(item.id, 1.99, items);
     expect(late!.envelope).toBeLessThan(0.1);
+  });
+
+  // Export: each half is its own `.animate` / ApplyFunction step with no rate_func, so Manim
+  // `smooth` per half. Was a straight up-and-down (0.5 at an eighth of the cycle).
+  it('eases each half of the cycle with Manim smooth', () => {
+    expect(blinkEnvelope(0)).toBe(0);
+    expect(blinkEnvelope(0.125)).toBeCloseTo(0.0701037, 6); // smooth(0.25)
+    expect(blinkEnvelope(0.25)).toBeCloseTo(0.5, 12);
+    expect(blinkEnvelope(0.5)).toBe(1);
+    expect(blinkEnvelope(0.625)).toBeCloseTo(0.9298963, 6); // 1 - smooth(0.25)
+    expect(blinkEnvelope(0.875)).toBeCloseTo(0.0701037, 6); // 1 - smooth(0.75)
+
+    const item = line('line1', 0);
+    const blink = createBlinkAnimation([item.id], 0, 2);
+    blink.targets[0]!.mode = 'scale';
+    blink.targets[0]!.scaleFactor = 2;
+    const st = blinkPreviewForTarget(item.id, 0.25, mapOf(item, blink));
+    expect(st?.envelope).toBeCloseTo(0.0701037, 6);
+    expect(st?.scaleMultiplier).toBeCloseTo(1.0701037, 6);
   });
 
   it('repeats envelope when repetitions > 1', () => {
@@ -446,6 +499,29 @@ describe('blinkPreviewForTarget', () => {
 });
 
 describe('targetAnimPreviewAccum', () => {
+  // Export plays move / scale / rotate / colour through `.animate` and paths through
+  // MoveAlongPath, none with a rate_func: Manim `smooth`. smooth(0.25) = 0.0701037.
+  it('eases every clip mode with Manim smooth, and lands exactly at the end', () => {
+    const tl = createTextLine(defaultSceneDefaults(), 0);
+    tl.id = 'L1';
+    const clip = (mode: 'move' | 'scale' | 'rotate' | 'color' | 'path', row: object) => {
+      const c = createTargetAnimation(mode, [tl.id], 0, 4);
+      c.targets = [{ targetId: tl.id, ...row }];
+      return mapOf(tl, c);
+    };
+    const q = 0.0701037;
+    const move = clip('move', { dx: 2, dy: -1 });
+    expect(targetAnimPreviewAccum(tl.id, 1, move).dx).toBeCloseTo(2 * q, 6);
+    expect(targetAnimPreviewAccum(tl.id, 1, move).dy).toBeCloseTo(-q, 6);
+    expect(targetAnimPreviewAccum(tl.id, 4, move)).toMatchObject({ dx: 2, dy: -1 });
+    expect(targetAnimPreviewAccum(tl.id, 1, clip('scale', { scaleFactor: 3 })).scaleMul).toBeCloseTo(1 + 2 * q, 6);
+    expect(targetAnimPreviewAccum(tl.id, 1, clip('rotate', { angleDeg: 90 })).rotDeg).toBeCloseTo(90 * q, 5);
+    expect(targetAnimPreviewAccum(tl.id, 1, clip('color', { color: '#ff0000' })).colorLerpT).toBeCloseTo(q, 6);
+    const path = clip('path', { pathKind: 'polyline', pathPoints: [{ x: 0, y: 0 }, { x: 4, y: 0 }] });
+    expect(targetAnimPreviewAccum(tl.id, 1, path).dx).toBeCloseTo(4 * q, 6);
+    expect(targetAnimPreviewAccum(tl.id, 3, path).dx).toBeCloseTo(4 * 0.9298963, 6);
+  });
+
   it('accumulates completed move deltas and interpolates active clip', () => {
     const line = createTextLine(defaultSceneDefaults(), 0);
     line.id = 'L1';

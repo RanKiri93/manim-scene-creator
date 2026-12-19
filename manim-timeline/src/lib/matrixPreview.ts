@@ -24,7 +24,7 @@ import {
   stepSource,
   type MatrixColors,
 } from '@/lib/matrixSteps';
-import { manimSmoothProgress, previewRunTime } from '@/lib/visualPlaybackPreview';
+import { blinkEnvelope, manimSmoothProgress, previewRunTime } from '@/lib/visualPlaybackPreview';
 
 /**
  * Canvas state of a matrix at a moment, mirroring the export (`matrixCodegen`): how far each
@@ -232,7 +232,7 @@ function activeBlink(
     const reps = Math.max(1, Math.round(it.repetitions) || 1);
     const cycle = dur / reps;
     const u = ((time - it.startTime) % cycle) / cycle;
-    best = { row, envelope: u < 0.5 ? u * 2 : (1 - u) * 2, start: it.startTime };
+    best = { row, envelope: blinkEnvelope(u), start: it.startTime };
   }
   return best ? { row: best.row, envelope: best.envelope } : null;
 }

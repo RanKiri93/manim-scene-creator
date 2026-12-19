@@ -1,5 +1,5 @@
 import type { GraphCurveItem, GraphDotItem, GraphDotTrace, GraphPlotItem, ItemId, SceneItem } from '@/types/scene';
-import { graphFollowClipsForDot, resolveAttachedGraphDot, resolveGraphDotPosition } from '@/lib/graphMotion';
+import { graphFollowClipsForDot, graphFollowEase, resolveAttachedGraphDot, resolveGraphDotPosition } from '@/lib/graphMotion';
 import { effectiveStart } from '@/lib/time';
 
 /** Manim stroke widths are in 0.01 scene units (same factor as the axes preview). */
@@ -74,7 +74,7 @@ export function graphDotTrail(dot: GraphDotItem, items: ReadonlyMap<ItemId, Scen
       if (target == null || !Number.isFinite(target)) return null;
       if (attachment.kind === 'free') plot = plotFor(row.graphPlotId);
       const progress = clip.duration <= 0 ? 1 : Math.max(0, Math.min(1, (t - clip.startTime) / clip.duration));
-      const eased = row.easing === 'linear' ? progress : progress * progress * (3 - 2 * progress);
+      const eased = graphFollowEase(row.easing, progress);
       p += (target - p) * eased;
       moved = true;
     }

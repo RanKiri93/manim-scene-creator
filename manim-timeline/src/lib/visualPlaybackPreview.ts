@@ -17,6 +17,7 @@ import type {
   TargetAnimationTargetSpec,
 } from '@/types/scene';
 import { resolveGraphDotPosition, type GraphMotionResult } from '@/lib/graphMotion';
+import { manimSmooth } from '@/lib/axesCreatePlan';
 import { isVisibleAtSceneStartItem } from '@/types/scene';
 import { transformSourceIds } from '@/lib/transformMapping';
 import {
@@ -45,9 +46,9 @@ export interface TextSegmentPreviewState {
   /** Raw linear timing progress (segment start/end times and waits unchanged). */
   progress: number;
   /**
-   * Eased visual progress for canvas rendering only (`manimSmoothProgress`
-   * applied to `progress`). Matches Manim's default eased `Write`/`FadeIn`
-   * pacing while keeping timing aligned with export.
+   * Visual progress for canvas rendering only, paced like the export: `FadeIn` eases with
+   * Manim `smooth` (`manimSmoothProgress`), `Write` is linear in Manim (its default
+   * `rate_func`), so it equals `progress`. Timing stays aligned with export either way.
    */
   visualProgress: number;
   opacity: number;
@@ -80,18 +81,17 @@ function positiveDuration(sec: number): number {
 }
 
 /**
- * Visual-only easing approximating Manim's default `smooth` rate function
- * (ease-in-out through the fixed points 0, 0.5, 1) used by `Write`, `FadeIn`,
- * and `ReplacementTransform` when export passes no explicit `rate_func`
- * (see `src/codegen/lineCodegen.ts`).
+ * Visual-only easing: Manim's `smooth` rate function exactly (`manimSmooth`, sigmoid with
+ * inflection 10), the default of `Animation` and so of `FadeIn`, `Create`, `Transform` and
+ * `ReplacementTransform` when export passes no explicit `rate_func`. Not for `Write`, whose
+ * default is `linear` in Manim 0.20.1 (`creation.py`), see `textIntroSegmentStates`.
  *
  * This must never feed timing math (`previewRunTime`, segment windows,
  * `sequentialAnimSecondsForLeaf`): it only reshapes how far the canvas has
  * drawn/faded/morphed within an already-timed segment.
  */
 export function manimSmoothProgress(p: number): number {
-  const t = clamp01(p);
-  return t * t * (3 - 2 * t);
+  return manimSmooth(clamp01(p));
 }
 
 export function cameraOffsetAtTime(
@@ -187,14 +187,16 @@ export function textIntroSegmentStates(
     }));
   }
   const n = item.segments.length;
+  // Export: `FadeIn` (Manim `smooth`) or `Write` (Manim default `rate_func=linear`).
+  const fade = (item.animStyle ?? 'write') === 'fade_in';
+  const pace = (p: number) => (fade ? manimSmoothProgress(p) : clamp01(p));
   if (n === 0) {
     const p = clamp01((time - effectiveStart(item, items)) / previewRunTime(item, items, audioItems));
-    return [{ index: 0, progress: p, visualProgress: manimSmoothProgress(p), opacity: manimSmoothProgress(p), visible: p > 0 }];
+    return [{ index: 0, progress: p, visualProgress: pace(p), opacity: pace(p), visible: p > 0 }];
   }
 
   const localT = time - effectiveStart(item, items);
   const animSecs = textSegmentDurationsForPreview(item, items, audioItems);
-  const fade = (item.animStyle ?? 'write') === 'fade_in';
   const out: TextSegmentPreviewState[] = [];
   let cursor = 0;
   for (let i = 0; i < n; i++) {
@@ -205,7 +207,7 @@ export function textIntroSegmentStates(
     } else if (localT >= cursor) {
       progress = clamp01((localT - cursor) / anim);
     }
-    const visualProgress = manimSmoothProgress(progress);
+    const visualProgress = pace(progress);
     out.push({
       index: i,
       progress,
@@ -387,17 +389,27 @@ export function exitPreviewForTarget(
     if (!spec) continue;
     if (it.startTime < bestStart) continue;
     bestStart = it.startTime;
+    // Linear time progress (`uncreateAsUndraw` needs it linear); opacity / scale are eased as
+    // the export plays them, none with an explicit rate_func: `FadeOut` and `ShrinkToCenter`
+    // (a Transform) use Manim `smooth`; `Uncreate` sets `reverse_rate_function=True`, so what
+    // is left is `smooth(1 - alpha)`.
     const progress = clamp01((time - it.startTime) / positiveDuration(it.duration));
+    const gone = manimSmoothProgress(progress);
+    const uncreateLeft = manimSmooth(1 - progress);
     const opacity =
-      spec.animStyle === 'fade_out' || spec.animStyle === 'uncreate'
-        ? 1 - progress
-        : progress >= 0.98
-          ? 0
-          : 1;
+      spec.animStyle === 'fade_out'
+        ? 1 - gone
+        : spec.animStyle === 'uncreate'
+          ? uncreateLeft
+          : progress >= 0.98
+            ? 0
+            : 1;
     const scale =
-      spec.animStyle === 'shrink_to_center' || spec.animStyle === 'uncreate'
-        ? Math.max(0.001, 1 - progress)
-        : 1;
+      spec.animStyle === 'shrink_to_center'
+        ? Math.max(0.001, 1 - gone)
+        : spec.animStyle === 'uncreate'
+          ? Math.max(0.001, uncreateLeft)
+          : 1;
     best = {
       clip: it,
       style: spec.animStyle,
@@ -413,7 +425,9 @@ export function exitPreviewForTarget(
  * Uncreate on an object the canvas can draw partially (shapes, plots, curves): export plays
  * `Uncreate` = `Create` backwards, so instead of the generic fade + shrink the object is un-drawn.
  * Returns the exit for the wrapper without fade/shrink, and the linear drawn fraction to use as
- * the object's create progress (`undefined` when this is not an Uncreate).
+ * the object's create progress (`undefined` when this is not an Uncreate). Linear on purpose: the
+ * create frame eases each member with `smooth`, so a one-member object draws `smooth(1 - alpha)`,
+ * which is exactly Manim's `Uncreate` (`reverse_rate_function=True`).
  */
 export function uncreateAsUndraw(exit: ExitPreviewState | null): {
   exit: ExitPreviewState | null;
@@ -430,7 +444,18 @@ function blinkEnvelopeAtTime(clip: BlinkAnimationItem, time: number): number {
   const reps = Math.max(1, Math.round(clip.repetitions) || 1);
   const cycleLen = dur / reps;
   const u = (local % cycleLen) / cycleLen;
-  return u < 0.5 ? u * 2 : (1 - u) * 2;
+  return blinkEnvelope(u);
+}
+
+/**
+ * Blink strength (0–1) at position `u` (0–1) in one there-and-back cycle. Export plays each half
+ * as its own equal-length step with no rate_func (`.animate.scale/set_color` or `ApplyFunction`;
+ * `formatBlinkClipPlay`, `buildBlinkConcurrentSuccessionInner`), so each half is Manim `smooth`:
+ * up as `smooth(2u)`, back (`scale(1/sf)`, original colour) as `1 - smooth(2u - 1)`.
+ */
+export function blinkEnvelope(u: number): number {
+  const v = clamp01(u);
+  return v < 0.5 ? manimSmooth(2 * v) : 1 - manimSmooth(2 * v - 1);
 }
 
 function resolvedBlinkSf(row: BlinkTargetSpec): number {
@@ -663,7 +688,10 @@ export function targetAnimPreviewAccum(
     const tEnd = t0 + dur;
     if (time < t0) continue;
 
-    const u = time >= tEnd ? 1 : clamp01((time - t0) / dur);
+    // Export plays these clips with no rate_func, so Manim `smooth`: move / rotate / scale /
+    // colour through `.animate` (or `ApplyFunction`), path through `MoveAlongPath` (also inside
+    // the linear `_DelayedPathGroup`, whose inner MoveAlongPath applies its own smooth).
+    const u = time >= tEnd ? 1 : manimSmoothProgress(clamp01((time - t0) / dur));
 
     switch (clip.mode) {
       case 'scale': {
