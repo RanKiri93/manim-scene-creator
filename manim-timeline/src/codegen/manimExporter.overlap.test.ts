@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { exportManimCode } from './manimExporter';
+import { computeSceneDurationSec, exportManimCode } from './manimExporter';
 import { AUDIO_BINDING_NONE } from '@/lib/audioBinding';
+import { parseSegments } from '@/lib/textSegments';
+import { textMeasureSourceKey } from '@/lib/textMeasure';
+import type { AudioTrackItem, MeasureResult, SceneItem, SegmentLocalBox, TextLineItem } from '@/types/scene';
 import {
   createAxes,
   createBlinkAnimation,
@@ -11,8 +14,10 @@ import {
   createFrame,
   createGraphDotItem,
   createGraphFieldItem,
+  createGraphFunctionSeries,
   createGraphStreamPoint,
   createImageItem,
+  createSegmentStyle,
   createShape,
   createSurroundingRect,
   createTextLine,
@@ -175,6 +180,28 @@ describe('exportManimCode concurrent overlap (composable leaves)', () => {
     expect(code).toContain('Write(axes_1_dot_tail_dot_lbl), lag_ratio=0), run_time=1.000000)');
     // Hand timeline: 1 s intro (label inside), file runs to 3 s, so the tail is 2 s.
     expect(code).toContain('self.wait(2.0000)');
+  });
+
+  it('plays an offset-frame dot intro once, inside its own clip, with its companions already in the frame', () => {
+    const defaults = defaultSceneDefaults();
+    const home = createFrame(0, 0, 'Home'); const right = createFrame(1, 0, 'Right');
+    const axes = createAxes(defaults, 0); axes.id = 'frame_axes'; axes.visibleAtSceneStart = true; axes.frameId = right.id;
+    const dot = createGraphDotItem(axes.id, 0); dot.id = 'frame_dot'; dot.duration = 0.4;
+    dot.dot.label = 'A'; dot.dot.showCoordinates = true; dot.dot.showProjectionGuides = true;
+    const next = createTextLine(defaults, 0.8); next.id = 'after_frame'; next.raw = 'after'; next.duration = 0.5;
+    const code = exportManimCode([axes, dot, next], { fullFile: true, defaults, frames: [home, right], startFrameId: home.id });
+    const d = 'axes_1_dot_frame_dot';
+    expect(code).toContain(
+      `VGroup(axes_1, ${d}, ${d}_lbl, ${d}_coord, ${d}_guide_v, ${d}_guide_h).shift(14.222222 * RIGHT)\n`,
+    );
+    // Hand timeline: dot 0..0.4 is one intro play of 0.4 s (no separate label play), then hold to
+    // the line at 0.8.
+    const intro =
+      `self.play(AnimationGroup(FadeIn(${d}), FadeIn(${d}_coord), FadeIn(${d}_guide_v), FadeIn(${d}_guide_h), ` +
+      `Write(${d}_lbl), lag_ratio=0), run_time=0.4)\n`;
+    expect(code.split(intro)).toHaveLength(2);
+    expect(code.match(/self\.play\(/g)).toHaveLength(2);
+    expect(code.slice(code.indexOf(intro) + intro.length)).toMatch(/^\s+_wait_to\(self, 0\.8000\)\n\s+self\.play\(Write\(line_1/);
   });
 
   it('keeps graph-follow duration aligned with hand-derived waits to the next event', () => {
@@ -1309,5 +1336,217 @@ describe('exportManimCode graph field stream lines', () => {
     expect(code).toMatch(/AnimationGroup\(Create\(axes_1_vf_\w+, run_time=1\.200000\), Create\(axes_1_streams_\w+, run_time=1\.200000\), lag_ratio=0, run_time=1\.200000\)/);
     // Hand timeline: field 0..1.2, line 0.6..1.1, so the cluster runs 1.2 s.
     expect(code).toContain('), run_time=1.2000)');
+  });
+});
+
+/**
+ * UTF-8 text read as Windows-1252 and saved again (an em dash becomes U+00E2 U+20AC U+201D): U+00E2 U+20AC, U+00C3/U+00C2
+ * followed by a Latin-1 continuation, or a replacement character. Written with escapes so this
+ * file does not match itself.
+ */
+const MOJIBAKE = /\u00e2\u20ac|\u00c3[\u0080-\u00bf\u0152-\u2122]|\u00c2[\u0080-\u00bf]|\ufffd/;
+
+describe('exporter text encoding', () => {
+  it('has no mojibake in any codegen source file', () => {
+    const sources = import.meta.glob<string>('./*.ts', { query: '?raw', import: 'default', eager: true });
+    const files = Object.keys(sources);
+    expect(files).toContain('./manimExporter.ts');
+    const damaged = files.flatMap((file) =>
+      sources[file]!.split('\n').flatMap((line, i) => (MOJIBAKE.test(line) ? [`${file}:${i + 1}`] : [])),
+    );
+    expect(damaged).toEqual([]);
+  });
+
+  it('keeps the real dashes in exported notes and error messages', () => {
+    const defaults = defaultSceneDefaults();
+    const axes = createAxes(defaults, 0); axes.id = 'enc_axes';
+    const series = createGraphFunctionSeries(axes.id, 0); series.id = 'enc_series';
+    series.topLevelError = 'bad formula';
+    for (const fullFile of [true, false]) {
+      const code = exportManimCode([axes, series], { fullFile, defaults });
+      expect(code).toContain('has validation errors \u2014 fix the formula / n range before exporting.');
+      expect(code).not.toMatch(MOJIBAKE);
+    }
+  });
+});
+
+describe('export diagnostics and duration', () => {
+  const defaults = defaultSceneDefaults();
+  const exportBoth = (items: SceneItem[], extra: { audioItems?: AudioTrackItem[] } = {}) => ({
+    full: exportManimCode(items, { fullFile: true, defaults, ...extra }),
+    part: exportManimCode(items, { fullFile: false, defaults, ...extra }),
+  });
+  /** Both modes reject with one `# EXPORT ERROR:` line and no scene code. */
+  function expectRejected(items: SceneItem[], message: string | RegExp, extra: { audioItems?: AudioTrackItem[] } = {}) {
+    const { full, part } = exportBoth(items, extra);
+    const lines = part.split('\n');
+    expect(lines).toEqual([lines[0], '']);
+    expect(lines[0]).toMatch(/^# EXPORT ERROR: /);
+    if (typeof message === 'string') expect(lines[0]).toContain(message);
+    else expect(lines[0]).toMatch(message);
+    expect(full).toBe(
+      `from manim import *\n\n${lines[0]}\nclass ExportErrorScene(Scene):\n    def construct(self):\n        pass\n`,
+    );
+    expect(full).not.toContain('move_to(');
+    return lines[0]!;
+  }
+
+  function textLine(id: string, start: number, duration: number, nextToRef: string | null = null): TextLineItem {
+    const l = createTextLine(defaults, start);
+    l.id = id;
+    l.raw = id;
+    l.segments = [seg(id)];
+    l.duration = duration;
+    if (nextToRef) {
+      l.posSteps = [{
+        kind: 'next_to', refKind: 'line', refId: nextToRef, dir: 'DOWN', buff: 0.2,
+        alignedEdge: null, refSegmentIndex: null, selfSegmentIndex: null, bounds: null,
+      }];
+    }
+    return l;
+  }
+
+  describe('a next_to reference that starts later than its dependent', () => {
+    // dep 0..2 is placed next to ref 5..7.
+    const pair = () => [textLine('dep', 0, 2, 'ref'), textLine('ref', 5, 2)];
+
+    it('still has a scene length (7 s, the later line\'s end)', () => {
+      expect(computeSceneDurationSec(pair(), {})).toBe(7);
+    });
+
+    it('fails both export modes with a cycle error naming the pair', () => {
+      expectRejected(
+        pair(),
+        'Export order is impossible: clip start times and next_to positioning form a cycle. id "dep" starts at 0 s and is placed next_to id "ref", which starts later, at 5 s.',
+      );
+    });
+
+    it('counts a later effect and audio tail in the length', () => {
+      const exit = createExitAnimation(['ref'], 7);
+      exit.id = 'ref_exit';
+      exit.duration = 1.5; // 7..8.5
+      expect(computeSceneDurationSec([...pair(), exit], {})).toBe(8.5);
+      const audio: AudioTrackItem = {
+        id: 'narr', text: 'n', audioUrl: '/assets/audio/n.wav', assetRelPath: 'assets/audio/n.wav', startTime: 1, duration: 8,
+      };
+      expect(computeSceneDurationSec([...pair(), exit], { audioItems: [audio] })).toBe(9);
+    });
+  });
+
+  it('keeps the general cycle error for two same-time lines placed next to each other', () => {
+    const items = [textLine('a', 0, 2, 'b'), textLine('b', 0, 3, 'a')];
+    expect(computeSceneDurationSec(items, {})).toBe(3);
+    const msg = expectRejected(items, 'form a cycle. Adjust start times on the timeline or change next_to references.');
+    expect(msg).not.toContain('starts later');
+  });
+
+  it('exports a legal tied order (same start, layers disagree with next_to)', () => {
+    const dep = textLine('dep', 0, 2, 'ref');
+    dep.layer = 0;
+    const ref = textLine('ref', 0, 1);
+    ref.layer = 3;
+    const { full, part } = exportBoth([dep, ref]);
+    for (const code of [full, part]) {
+      expect(code).not.toContain('EXPORT ERROR');
+      // The reference is defined and placed first (line_1), the dependent after it (line_2).
+      expect(code).toContain('# timeline textLine {"id":"ref"');
+      expect(code.indexOf('# timeline textLine {"id":"ref"')).toBeLessThan(code.indexOf('# timeline textLine {"id":"dep"'));
+      expect(code).toMatch(/"id":"ref"[^\n]*\n\s+line_1\.move_to\(/);
+      expect(code).toMatch(/"id":"dep"[^\n]*\n\s+line_2\.move_to\(/);
+    }
+    expect(computeSceneDurationSec([dep, ref], {})).toBe(2);
+  });
+
+  it('gives an empty scene the 0.01 s floor', () => {
+    expect(computeSceneDurationSec([], {})).toBe(0.01);
+  });
+
+  describe('duplicate item IDs', () => {
+    it('names the ID, not a placement cycle, with or without dependencies', () => {
+      const plain = [textLine('dup', 0, 1), textLine('dup', 2, 1)];
+      const withDeps = [textLine('dup', 0, 1), textLine('dup', 2, 1), textLine('dep', 3, 1, 'dup')];
+      for (const items of [plain, withDeps]) {
+        const msg = expectRejected(items, 'Two items have the ID "dup" (items[0] and items[1], counting from 0).');
+        expect(msg).not.toMatch(/cycle/i);
+        expect(() => computeSceneDurationSec(items, {})).not.toThrow();
+      }
+    });
+
+    it('catches an effect that shares an ID with a line', () => {
+      const line = textLine('shared', 0, 1);
+      const exit = createExitAnimation(['shared'], 2);
+      exit.id = 'shared';
+      const msg = expectRejected([line, exit], 'Two items have the ID "shared" (items[0] and items[1], counting from 0).');
+      expect(msg).not.toMatch(/cycle/i);
+    });
+  });
+
+  describe('stale text measurements', () => {
+    const THREE = 'אם $a$ אז';
+    const box = (isMath: boolean | null = null): SegmentLocalBox => ({ cx: 0, cy: 0, w: 0.5, h: 0.4, isMath });
+    const goodBoxes = () => [box(false), box(true), box(false)];
+    const measure = (patch: Partial<MeasureResult> = {}): MeasureResult => ({
+      width: 4, height: 1, widthInk: 2, heightInk: 0.5, offsetInkX: 0.5, offsetInkY: 0.1, inkLeftX: -0.5, inkRightX: 1.5,
+      inkTopY: 0.35, inkBottomY: -0.15, bboxLeft: -2, bboxRight: 2, bboxTop: 0.5, bboxBottom: -0.5,
+      pngBase64: null, pngWidth: null, pngHeight: null, segmentMeasures: null, mathChildMeasures: null, ...patch,
+    });
+    /** A right-aligned (ink to_edge) three-segment Hebrew line. */
+    function rightLine(patch: Partial<TextLineItem> = {}): TextLineItem {
+      const l = createTextLine(defaults, 0);
+      l.id = 'claim';
+      l.label = 'Claim';
+      l.raw = THREE;
+      l.segments = parseSegments(THREE, 'rtl').map((p) => createSegmentStyle(p.text, p.isMath, defaults));
+      l.duration = 1;
+      l.posSteps = [{ kind: 'to_edge', edge: 'RIGHT', buff: 0.3, bounds: 'ink' }];
+      return { ...l, ...patch };
+    }
+
+    it('rejects five measured boxes for three parsed segments in both modes', () => {
+      const five = [box(), box(), box(), box(), box()];
+      for (const stale of [rightLine({ segmentMeasures: five, measure: measure({ segmentMeasures: five }) }), rightLine({ measure: measure({ segmentMeasures: five }) })]) {
+        const before = structuredClone(stale);
+        const msg = expectRejected([stale], /Text line "Claim" \(id "claim"\) has an out-of-date measurement: the (measured line|measure result) has 5 segment boxes but the source parses into 3 segments\. Measure it again/);
+        expect(msg).toContain('and export again.');
+        expect(stale).toEqual(before);
+      }
+    });
+
+    it('rejects a same-count cache measured for another source', () => {
+      const old = rightLine({ raw: 'אם $b$ אז' });
+      const stale = rightLine({ segmentMeasures: goodBoxes(), measure: measure({ segmentMeasures: goodBoxes(), measureKey: textMeasureSourceKey(old) }) });
+      expectRejected([stale], 'Text line "Claim" (id "claim") has an out-of-date measurement: measured for a different source, font, size or bold/italic than the line has now.');
+    });
+
+    it('rejects when the stale line is not the first item', () => {
+      const ok = textLine('ok', 0, 1);
+      const stale = rightLine({ startTime: 2, segmentMeasures: [box(false), box(false), box(false)] });
+      expectRejected([ok, stale], 'box 1 is text but segment 1 of the source is math');
+    });
+
+    it('exports good keyed, compatible legacy, missing-preview and never-measured lines as before', () => {
+      const keyedBase = rightLine();
+      const keyed = rightLine({
+        segmentMeasures: goodBoxes(), previewDataUrl: 'data:image/png;base64,AA==',
+        measure: measure({ segmentMeasures: goodBoxes(), measureKey: textMeasureSourceKey(keyedBase) }),
+      });
+      const legacy = rightLine({ segmentMeasures: goodBoxes(), previewDataUrl: 'data:image/png;base64,AA==', measure: measure({ segmentMeasures: goodBoxes() }) });
+      const noPreview = rightLine({ segmentMeasures: goodBoxes(), previewDataUrl: null, measure: measure({ segmentMeasures: goodBoxes() }) });
+      const never = rightLine();
+      const before = structuredClone([keyed, legacy, noPreview, never]);
+      const out = [keyed, legacy, noPreview].map((l) => exportBoth([l]));
+      for (const { full, part } of out) {
+        expect(full).not.toContain('EXPORT ERROR');
+        expect(part).not.toContain('EXPORT ERROR');
+        // Hand: frame half-width 7.111111 - buff 0.3 - ink right edge 1.5 = 5.311111.
+        expect(full).toContain('line_1.move_to([5.311111, 0.000000, 0])');
+      }
+      expect(out[1]!.full).toBe(out[0]!.full);
+      expect(out[2]!.full).toBe(out[0]!.full);
+      const neverCode = exportBoth([never]);
+      expect(neverCode.full).not.toContain('EXPORT ERROR');
+      expect(neverCode.full).toMatch(/line_1\.move_to\(\[[-\d.]+, [-\d.]+, 0\]\)/);
+      expect([keyed, legacy, noPreview, never]).toEqual(before);
+    });
   });
 });

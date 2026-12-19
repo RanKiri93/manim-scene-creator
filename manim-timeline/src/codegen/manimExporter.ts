@@ -66,6 +66,7 @@ import {
   pythonOverlaySuffix,
   resolveExitTargetsForExport,
   graphDotExitCompanions,
+  graphDotAnnotationVars,
   anyFadingTrail,
   graphFadingTrailSource,
   anyRiemannArea,
@@ -98,7 +99,9 @@ import {
 } from './imageCodegen';
 import { isGifImage } from '@/lib/gifTiming';
 import { anyMatrix, anyMatrixStep, generateMatrixDef, generateMatrixPlay, generateMatrixPos } from './matrixCodegen';
-import { flattenExportLeaves, type ExportLeaf } from './flattenExport';
+import { flattenExportLeaves, selectExportLeaves, type ExportLeaf } from './flattenExport';
+import { assertUniqueSceneItemIds, quoteOneLine } from '@/lib/sceneItemIds';
+import { textMeasureIssue } from '@/lib/textMeasure';
 import {
   sequentialAnimSecondsForExit,
   sequentialAnimSecondsForBlink,
@@ -429,10 +432,34 @@ function validateNextToExportOrder(
   }
 }
 
+/**
+ * Throw for the first text line whose cached measurement provably no longer matches its source
+ * ({@link textMeasureIssue}): placement would use the wrong ink, so the export must not guess.
+ */
+function validateTextMeasures(items: readonly SceneItem[]): void {
+  for (const it of items) {
+    if (it.kind !== 'textLine') continue;
+    const issue = textMeasureIssue(it);
+    if (!issue) continue;
+    const label = it.label?.trim();
+    const name = label && label !== it.id
+      ? `${quoteOneLine(label)} (id ${quoteOneLine(it.id)})`
+      : `id ${quoteOneLine(it.id)}`;
+    throw new Error(
+      `Text line ${name} has an out-of-date measurement: ${issue}. ` +
+        'Measure it again (open the project in the editor with the measure server running, or edit the line) and export again.',
+    );
+  }
+}
+
 function exportManimCodeInner(
   items: SceneItem[],
   options: ExportOptions,
 ): string {
+  // Before anything is keyed by ID: a duplicate would silently replace an item in the maps
+  // (and show up later as a misleading placement cycle).
+  assertUniqueSceneItemIds(items);
+  validateTextMeasures(items);
   const flat = flattenExportLeaves(items);
   const itemsMap = itemsToMap(items);
   const frameConfig = ensureFrameConfig(options.frames, options.startFrameId);
@@ -819,8 +846,11 @@ function exportManimCodeInner(
       addFrameVar(fid, overlayAreaVar(axVar, it.id));
     } else if (it.kind === 'graphDot') {
       const dVar = overlayDotVar(axVar, it.id);
+      // Everything the dot's `_update` positioned before this shift moves with it, so the
+      // live value and guides show beside the dot from the first frame.
       addFrameVar(fid, dVar);
       if (it.dot.label.trim()) addFrameVar(fid, `${dVar}_lbl`);
+      for (const v of graphDotAnnotationVars(dVar, it.dot)) addFrameVar(fid, v);
     } else if (it.kind === 'graphField' && it.fieldMode !== 'none') {
       const suf = pythonOverlaySuffix(it.id);
       addFrameVar(fid, `${axVar}_vf_${suf}`);
@@ -1624,7 +1654,9 @@ export function computeSceneDurationSec(
   options: Pick<ExportOptions, 'audioItems' | 'frames' | 'startFrameId'>,
 ): number {
   const itemsMap = itemsToMap(items);
-  const flat = flattenExportLeaves(items);
+  // Only the maximum hold matters, so placement order is irrelevant here: a bad next_to order
+  // fails the export, not the scene length.
+  const flat = selectExportLeaves(items);
   const audioList = options.audioItems ?? [];
 
   let fullSceneEnd = 0;

@@ -15,6 +15,7 @@ import type {
   ItemId,
 } from '@/types/scene';
 import { isTopLevelItem } from '@/lib/time';
+import { quoteOneLine } from '@/lib/sceneItemIds';
 
 /** Keep in sync with `TIMELINE_GAP_EPS` in manimExporter.ts */
 const TIMELINE_ORDER_EPS = 0.001;
@@ -42,8 +43,13 @@ export type ExportLeaf =
   | ImageItem
   | MatrixItem;
 
-export function flattenExportLeaves(items: SceneItem[]): ExportLeaf[] {
-  const base = flattenExportItems(items).filter(
+/**
+ * The drawable top-level leaves in timeline order (start, then layer), without the placement
+ * ordering of {@link reorderExportLeavesForPlacementDeps}. For callers that only need the set of
+ * leaves (e.g. the scene length), so a bad `next_to` order cannot make them throw.
+ */
+export function selectExportLeaves(items: SceneItem[]): ExportLeaf[] {
+  return flattenExportItems(items).filter(
     (it): it is ExportLeaf =>
       it.kind === 'textLine' ||
       it.kind === 'axes' ||
@@ -58,7 +64,11 @@ export function flattenExportLeaves(items: SceneItem[]): ExportLeaf[] {
       it.kind === 'image' ||
       it.kind === 'matrix',
   );
-  return reorderExportLeavesForPlacementDeps(base);
+}
+
+/** {@link selectExportLeaves} in export order (placement dependencies respected); may throw. */
+export function flattenExportLeaves(items: SceneItem[]): ExportLeaf[] {
+  return reorderExportLeavesForPlacementDeps(selectExportLeaves(items));
 }
 
 function leafStart(leaf: ExportLeaf): number {
@@ -186,11 +196,48 @@ export function reorderExportLeavesForPlacementDeps(
   }
 
   if (result.length !== leaves.length) {
-    throw new Error(
+    throw new Error(laterReferenceMessage(leaves, byId) ?? (
       'Export order is impossible: clip start times and next_to positioning form a cycle. ' +
-        'Adjust start times on the timeline or change next_to references.',
-    );
+        'Adjust start times on the timeline or change next_to references.'
+    ));
   }
 
   return result;
+}
+
+function secs(t: number): string {
+  return String(Number(t.toFixed(3)));
+}
+
+function clipName(leaf: ExportLeaf): string {
+  const label = leaf.label?.trim();
+  return label && label !== leaf.id
+    ? `${quoteOneLine(label)} (id ${quoteOneLine(leaf.id)})`
+    : `id ${quoteOneLine(leaf.id)}`;
+}
+
+/**
+ * The common cycle: a clip placed `next_to` an object that starts strictly later on the timeline
+ * (the reference must exist before the clip, but timeline order puts it after). Names the first
+ * such pair in input order, or `null` when the cycle is another kind (e.g. two same-time clips
+ * placed next to each other). One line, safe in a Python comment.
+ */
+function laterReferenceMessage(
+  leaves: readonly ExportLeaf[],
+  byId: ReadonlyMap<ItemId, ExportLeaf>,
+): string | null {
+  for (const dep of leaves) {
+    for (const refId of nextToRefIds(dep)) {
+      const ref = byId.get(refId);
+      if (!ref || ref === dep) continue;
+      if (leafStart(dep) + TIMELINE_ORDER_EPS >= leafStart(ref)) continue;
+      return (
+        'Export order is impossible: clip start times and next_to positioning form a cycle. ' +
+        `${clipName(dep)} starts at ${secs(leafStart(dep))} s and is placed next_to ${clipName(ref)}, ` +
+        `which starts later, at ${secs(leafStart(ref))} s. Start ${clipName(ref)} no later than ` +
+        `${clipName(dep)} on the timeline, or place ${clipName(dep)} another way.`
+      );
+    }
+  }
+  return null;
 }

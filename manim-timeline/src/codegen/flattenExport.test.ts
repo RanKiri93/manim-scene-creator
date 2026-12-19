@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   flattenExportLeaves,
   reorderExportLeavesForPlacementDeps,
+  selectExportLeaves,
 } from '@/codegen/flattenExport';
 import type { AxesItem, SceneItem, TextLineItem } from '@/types/scene';
 
@@ -101,6 +102,67 @@ describe('reorderExportLeavesForPlacementDeps', () => {
     expect(() => reorderExportLeavesForPlacementDeps([early, late])).toThrow(
       /cycle/i,
     );
+  });
+
+  it('names both clips when a next_to reference starts later than its dependent', () => {
+    const dep = line('dep', 0, 0, 'ref');
+    const ref = line('ref', 5, 0, null);
+    for (const input of [[dep, ref], [ref, dep]]) {
+      let message = '';
+      try {
+        reorderExportLeavesForPlacementDeps(input);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toMatch(/cycle/i);
+      expect(message).toContain('id "dep" starts at 0 s and is placed next_to id "ref", which starts later, at 5 s.');
+      expect(message).toContain('Start id "ref" no later than id "dep" on the timeline, or place id "dep" another way.');
+      expect(message).not.toContain('\n');
+    }
+  });
+
+  it('uses the label as well as the id, quoted on one line', () => {
+    const dep = { ...line('dep', 0, 0, 'ref'), label: 'Step "2"\nnext' };
+    const ref = { ...line('ref', 5, 0, null), label: 'Claim' };
+    expect(() => reorderExportLeavesForPlacementDeps([dep, ref])).toThrow(
+      '"Step \\"2\\"\\nnext" (id "dep") starts at 0 s and is placed next_to "Claim" (id "ref")',
+    );
+  });
+
+  it('keeps the general cycle message for two same-time clips placed next to each other', () => {
+    const a = line('a', 0, 0, 'b');
+    const b = line('b', 0, 1, 'a');
+    expect(() => reorderExportLeavesForPlacementDeps([a, b])).toThrow(
+      'Export order is impossible: clip start times and next_to positioning form a cycle. Adjust start times on the timeline or change next_to references.',
+    );
+  });
+
+  it('allows a same-time reference whatever the layers say (legal tied order)', () => {
+    const dep = line('dep', 0, 0, 'ref');
+    const ref = line('ref', 0.0005, 3, null); // within TIMELINE_ORDER_EPS of dep
+    expect(reorderExportLeavesForPlacementDeps([dep, ref]).map((l) => l.id)).toEqual(['ref', 'dep']);
+  });
+
+  it('selectExportLeaves keeps the drawable leaves in timeline order without the placement sort', () => {
+    const dep = line('dep', 0, 0, 'ref');
+    const ref = line('ref', 5, 0, null);
+    const exit: SceneItem = {
+      kind: 'exit_animation',
+      id: 'exit',
+      label: '',
+      layer: 0,
+      startTime: 7,
+      duration: 1,
+      x: 0,
+      y: 0,
+      scale: 1,
+      posSteps: [{ kind: 'absolute' }],
+      targets: [],
+    } as unknown as SceneItem;
+    const input: SceneItem[] = [ref, exit, dep];
+    expect(selectExportLeaves(input).map((l) => l.id)).toEqual(['dep', 'ref']);
+    expect(() => flattenExportLeaves(input)).toThrow(/cycle/i);
+    expect(selectExportLeaves([])).toEqual([]);
   });
 
   it('places axes before graph plot at same start time', () => {

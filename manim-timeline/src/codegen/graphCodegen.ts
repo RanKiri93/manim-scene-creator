@@ -299,9 +299,20 @@ export function graphDotExitCompanions(target: SceneItem, idToVarName: Map<ItemI
   if (!axVar) return [];
   const dVar = overlayDotVar(axVar, target.id);
   return [
-    ...(target.dot.showCoordinates ? [`${dVar}_coord`] : []),
-    ...(target.dot.showProjectionGuides ? [`${dVar}_guide_v`, `${dVar}_guide_h`] : []),
+    ...graphDotAnnotationVars(dVar, target.dot),
     ...(effectiveTrace(target.dot) ? [`${dVar}_trace`] : []),
+  ];
+}
+
+/**
+ * The dot's live coordinate and projection guides, when enabled: positioned by the dot's
+ * `_update` together with the dot and label, so they move with them (frame shift, exit).
+ * Not the trail, which records the dot's centre itself.
+ */
+export function graphDotAnnotationVars(dVar: string, dot: GraphDotItem['dot']): string[] {
+  return [
+    ...(dot.showCoordinates ? [`${dVar}_coord`] : []),
+    ...(dot.showProjectionGuides ? [`${dVar}_guide_v`, `${dVar}_guide_h`] : []),
   ];
 }
 
@@ -551,7 +562,14 @@ export function generateGraphOverlayZIndexLines(
     if (ov.dot.label.trim()) {
       s += `${pad}${dVar}_lbl.set_z_index(${z})\n`;
     }
-    if (effectiveTrace(ov.dot)) s += `${pad}${dVar}_trace.set_z_index(${(zIndex - 0.5).toFixed(6)})\n`;
+    // The readout sits with the dot, above the curve and the guides; the guides sit just under
+    // the dot (above the plot), like the trail. The updater re-applies `_coord`'s z-index to
+    // the glyphs it swaps in.
+    const below = (zIndex - 0.5).toFixed(6);
+    for (const v of graphDotAnnotationVars(dVar, ov.dot)) {
+      s += `${pad}${v}.set_z_index(${v.endsWith('_coord') ? z : below})\n`;
+    }
+    if (effectiveTrace(ov.dot)) s += `${pad}${dVar}_trace.set_z_index(${below})\n`;
     return s;
   }
   if (ov.kind === 'graphField' && ov.fieldMode !== 'none') {
@@ -891,13 +909,22 @@ export function graphDotAnnotationHelperSource(indent = 0, includeCoordinates = 
       `${q}scale = font_size / 18.0\n`+
       `${q}for char in text:\n`+
       `${q}    if char == " ":\n`+
-      `${q}        cursor += 0.24 * scale\n`+
+      `${q}        cursor += 0.12 * scale\n`+
       `${q}        continue\n`+
       `${q}    glyph = _graph_glyphs[char].copy().scale(scale).set_color(color)\n`+
       `${q}    ink_left = glyph.get_left()[0]\n`+
       `${q}    ink_right = glyph.get_right()[0]\n`+
       `${q}    ink_width = max(0.0, ink_right - ink_left)\n`+
-      `${q}    glyph.shift(np.array([cursor - ink_left, -glyph.get_center()[1], 0.0]))\n`+
+      // Glyphs are centred on y = 0, so a centred period floats at mid-height; sit it on the
+      // baseline of the (centred) digits instead, measured from the cached "0" at this scale.
+      // A comma's top goes level with the period's top, so its tail hangs below the baseline.
+      `${q}    if char == ".":\n`+
+      `${q}        dy = -_graph_glyphs["0"].height * scale / 2.0 - glyph.get_bottom()[1]\n`+
+      `${q}    elif char == ",":\n`+
+      `${q}        dy = (-_graph_glyphs["0"].height / 2.0 + _graph_glyphs["."].height) * scale - glyph.get_top()[1]\n`+
+      `${q}    else:\n`+
+      `${q}        dy = -glyph.get_center()[1]\n`+
+      `${q}    glyph.shift(np.array([cursor - ink_left, dy, 0.0]))\n`+
       `${q}    glyph._graph_char = char\n`+
       `${q}    group.add(glyph)\n`+
       `${q}    cursor += ink_width + 0.012 * scale\n`+
@@ -959,6 +986,7 @@ export function graphDotAnnotationHelperSource(indent = 0, includeCoordinates = 
       `${q}        row = VGroup(*pieces).arrange(RIGHT, buff=0.08 * scale)\n`+
       `${q}        _graph_retire_glyphs(coord)\n`+
       `${q}        coord.add(*row.submobjects)\n`+
+      `${q}        coord.set_z_index(coord.z_index)\n`+
       `${q}        coord._graph_text = key\n`+
       `${q}    coord.next_to(dot, coord_dir, buff=coord_gap)\n`+
       `${q}    return\n`+
@@ -967,6 +995,7 @@ export function graphDotAnnotationHelperSource(indent = 0, includeCoordinates = 
       `${q}    glyph_group = _graph_coordinate_glyphs(text, coord._graph_font_size, coord._graph_color)\n`+
       `${q}    _graph_retire_glyphs(coord)\n`+
       `${q}    coord.add(*glyph_group.submobjects)\n`+
+      `${q}    coord.set_z_index(coord.z_index)\n`+
       `${q}    coord._graph_text = text\n`+
       `${q}coord.next_to(dot, coord_dir, buff=coord_gap)\n`;
   }
