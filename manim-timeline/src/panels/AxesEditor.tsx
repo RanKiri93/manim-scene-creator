@@ -1,7 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useSceneStore } from '@/store/useSceneStore';
-import type { AxesItem, AxesTipShape } from '@/types/scene';
+import type { AxesItem, AxesTipShape, AxisVisibility } from '@/types/scene';
 import { syncAxesLegacyScale } from '@/types/scene';
+import { axisVisibilityOf, resolveAxisDisplay, storedAxisTip } from '@/lib/axesPreviewRequest';
+import { Segmented } from '@/components/ui';
 import NumberInput from '@/components/NumberInput';
 import ColorPicker from '@/components/ColorPicker';
 import PositionStepsEditor from './PositionStepsEditor';
@@ -20,6 +22,12 @@ const AXES_TIP_SHAPE_OPTIONS: { value: AxesTipShape; label: string }[] = [
   { value: 'StealthTip', label: 'StealthTip' },
   { value: 'ArrowSquareTip', label: 'ArrowSquareTip' },
 ];
+
+const AXIS_VISIBILITY_OPTIONS = [
+  { value: 'both', label: 'Both' },
+  { value: 'x', label: 'x axis only' },
+  { value: 'y', label: 'y axis only' },
+] as const satisfies readonly { value: AxisVisibility; label: string }[];
 
 type OptionalAxesNumberKey =
   | 'axisStrokeWidth'
@@ -52,6 +60,17 @@ export default function AxesEditor({ item }: AxesEditorProps) {
     },
     [set],
   );
+
+  const display = resolveAxisDisplay(item);
+  const visibility = axisVisibilityOf(item);
+  // Stored per-axis choice, else the shared setting (shown even while that axis is hidden).
+  const xTipOn = storedAxisTip(item, 'x');
+  const yTipOn = storedAxisTip(item, 'y');
+  const bothTipsMixed = xTipOn !== yTipOn;
+  const bothTipsRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (bothTipsRef.current) bothTipsRef.current.indeterminate = bothTipsMixed;
+  }, [bothTipsMixed]);
 
   const baseContent = (
     <div className="flex flex-col gap-3">
@@ -87,23 +106,43 @@ export default function AxesEditor({ item }: AxesEditorProps) {
         <NumberInput label="yStep" value={item.yRange[2]} onChange={(v) => set({ yRange: [item.yRange[0], item.yRange[1], v] })} min={0.1} />
       </div>
 
+      <div className="flex flex-col gap-1">
+        <span className="text-ctl text-chalk-dim">Axes shown</span>
+        <Segmented
+          aria-label="Axes shown"
+          size="sm"
+          className="max-w-xs"
+          options={AXIS_VISIBILITY_OPTIONS}
+          value={visibility}
+          onChange={(v) => set({ axisVisibility: v })}
+        />
+        {visibility !== 'both' && (
+          <span className="text-meta text-chalk-faint leading-snug">
+            The {visibility === 'x' ? 'y' : 'x'} axis is hidden: its range still places plots and dots,
+            but its line, ticks, numbers, tip and label are not drawn. Its settings are kept.
+          </span>
+        )}
+      </div>
+
       <div className="flex items-end gap-3 flex-wrap">
-        <label className="text-ctl text-chalk-dim">
+        <label className={`text-ctl ${display.x.visible ? 'text-chalk-dim' : 'text-chalk-faint'}`}>
           X label
           <input
             type="text"
             value={item.xLabel}
+            disabled={!display.x.visible}
             onChange={(e) => set({ xLabel: e.target.value })}
-            className="ml-1 w-16 bg-raised border border-rule rounded-ctl px-1.5 py-0.5 text-ctl text-chalk"
+            className="ml-1 w-16 bg-raised border border-rule rounded-ctl px-1.5 py-0.5 text-ctl text-chalk disabled:opacity-50"
           />
         </label>
-        <label className="text-ctl text-chalk-dim">
+        <label className={`text-ctl ${display.y.visible ? 'text-chalk-dim' : 'text-chalk-faint'}`}>
           Y label
           <input
             type="text"
             value={item.yLabel}
+            disabled={!display.y.visible}
             onChange={(e) => set({ yLabel: e.target.value })}
-            className="ml-1 w-16 bg-raised border border-rule rounded-ctl px-1.5 py-0.5 text-ctl text-chalk"
+            className="ml-1 w-16 bg-raised border border-rule rounded-ctl px-1.5 py-0.5 text-ctl text-chalk disabled:opacity-50"
           />
         </label>
       </div>
@@ -180,6 +219,32 @@ export default function AxesEditor({ item }: AxesEditorProps) {
             <input type="checkbox" checked={item.includeNumbers} onChange={(e) => set({ includeNumbers: e.target.checked })} className="accent-highlight" />
             Numbers
           </label>
+          <label
+            className={`flex items-center gap-1 text-ctl ${display.x.visible ? 'text-chalk-dim cursor-pointer' : 'text-chalk-faint'}`}
+            title={display.x.visible ? 'Numbers stay at the tick places when ticks are off' : 'The x axis is hidden'}
+          >
+            <input
+              type="checkbox"
+              checked={item.xTicks !== false}
+              disabled={!display.x.visible}
+              onChange={(e) => set({ xTicks: e.target.checked })}
+              className="accent-highlight"
+            />
+            x ticks
+          </label>
+          <label
+            className={`flex items-center gap-1 text-ctl ${display.y.visible ? 'text-chalk-dim cursor-pointer' : 'text-chalk-faint'}`}
+            title={display.y.visible ? 'Numbers stay at the tick places when ticks are off' : 'The y axis is hidden'}
+          >
+            <input
+              type="checkbox"
+              checked={item.yTicks !== false}
+              disabled={!display.y.visible}
+              onChange={(e) => set({ yTicks: e.target.checked })}
+              className="accent-highlight"
+            />
+            y ticks
+          </label>
           <label className="text-ctl text-chalk-dim">
             Tick length
             <input
@@ -242,11 +307,44 @@ export default function AxesEditor({ item }: AxesEditorProps) {
       <div className="flex flex-col gap-2 pt-1 border-t border-rule">
         <h4 className="text-ctl font-medium text-chalk-dim">Tips</h4>
         <div className="flex items-end gap-3 flex-wrap">
-          <label className="flex items-center gap-1 text-ctl text-chalk-dim cursor-pointer">
-            <input type="checkbox" checked={item.includeTip} onChange={(e) => set({ includeTip: e.target.checked })} className="accent-highlight" />
-            Tips
+          <label
+            className="flex items-center gap-1 text-ctl text-chalk-dim cursor-pointer"
+            title={
+              bothTipsMixed
+                ? 'One axis has a tip and the other does not. Click to set both at once.'
+                : 'Both tips at once (clears the per-axis choices)'
+            }
+          >
+            <input
+              ref={bothTipsRef}
+              type="checkbox"
+              checked={xTipOn && yTipOn}
+              onChange={(e) => set({ includeTip: e.target.checked, xTip: undefined, yTip: undefined })}
+              className="accent-highlight"
+            />
+            Both tips
           </label>
-          {item.includeTip ? (
+          <label className={`flex items-center gap-1 text-ctl ${display.x.visible ? 'text-chalk-dim cursor-pointer' : 'text-chalk-faint'}`}>
+            <input
+              type="checkbox"
+              checked={xTipOn}
+              disabled={!display.x.visible}
+              onChange={(e) => set({ xTip: e.target.checked })}
+              className="accent-highlight"
+            />
+            x tip
+          </label>
+          <label className={`flex items-center gap-1 text-ctl ${display.y.visible ? 'text-chalk-dim cursor-pointer' : 'text-chalk-faint'}`}>
+            <input
+              type="checkbox"
+              checked={yTipOn}
+              disabled={!display.y.visible}
+              onChange={(e) => set({ yTip: e.target.checked })}
+              className="accent-highlight"
+            />
+            y tip
+          </label>
+          {display.x.tip || display.y.tip ? (
             <>
               <label className="text-ctl text-chalk-dim flex flex-col gap-1">
                 Tip shape

@@ -76,6 +76,69 @@ describe('axesCreatePlan', () => {
   });
 });
 
+describe('axesCreatePlan per-axis display (v49, stage 4 family order)', () => {
+  const roles = (axes: ReturnType<typeof createAxes>) => axesCreatePlan(axes).parts.map((p) => p.role);
+
+  it('x rail: the hidden y axis keeps one invisible shaft slot and nothing else', () => {
+    const axes = createAxes(defaultSceneDefaults(), 0);
+    axes.axisVisibility = 'x';
+    const plan = axesCreatePlan(axes);
+    // x line, x tip, 9 x ticks, hidden y shaft, "x".
+    expect(plan.members).toBe(13);
+    expect(roles(axes).filter((r) => r.startsWith('y'))).toEqual(['yLine']);
+    expect(plan.yTicks).toEqual([]);
+    expect(plan.yLabel).toBe('');
+    expect(plan.display.y.visible).toBe(false);
+    expect(plan.parts.at(-1)).toMatchObject({ role: 'xLabel', first: 12 });
+  });
+
+  it('y rail: the hidden x shaft comes first, so y timing matches export', () => {
+    const axes = createAxes(defaultSceneDefaults(), 0);
+    axes.axisVisibility = 'y';
+    const plan = axesCreatePlan(axes);
+    expect(plan.parts[0]).toMatchObject({ role: 'xLine', first: 0, count: 1 });
+    expect(plan.parts[1]).toMatchObject({ role: 'yLine', first: 1 });
+    expect(roles(axes)).not.toContain('xTip');
+    expect(roles(axes)).not.toContain('xLabel');
+    expect(plan.members).toBe(1 + 7 + 1);
+  });
+
+  it('ticks off keeps the numbers at the tick places', () => {
+    const axes = createAxes(defaultSceneDefaults(), 0);
+    axes.includeNumbers = true;
+    axes.xTicks = false;
+    const plan = axesCreatePlan(axes);
+    expect(roles(axes)).not.toContain('xTick');
+    expect(plan.xTicks).toEqual([-5, -4, -3, -2, -1, 1, 2, 3, 4]);
+    expect(plan.xNumbers).toHaveLength(9);
+    expect(roles(axes)).toContain('yTick');
+  });
+
+  it('tips per axis: each tip decides its own end tick', () => {
+    const axes = createAxes(defaultSceneDefaults(), 0);
+    axes.includeTip = true;
+    axes.xTip = false;
+    const plan = axesCreatePlan(axes);
+    expect(roles(axes)).not.toContain('xTip');
+    expect(roles(axes)).toContain('yTip');
+    expect(plan.xTicks.at(-1)).toBe(5);
+    axes.includeTip = false;
+    axes.xTip = undefined;
+    axes.yTip = true;
+    expect(roles(axes)).not.toContain('xTip');
+    expect(roles(axes)).toContain('yTip');
+  });
+
+  it('ordinary axes are unchanged by the new defaults', () => {
+    const legacy = createAxes(defaultSceneDefaults(), 0);
+    delete legacy.axisVisibility;
+    delete legacy.xTicks;
+    delete legacy.yTicks;
+    const current = createAxes(defaultSceneDefaults(), 0);
+    expect(axesCreatePlan(legacy).parts).toEqual(axesCreatePlan(current).parts);
+  });
+});
+
 describe('manimSmooth', () => {
   it('matches Manim smooth at sample points', () => {
     expect(manimSmooth(0)).toBe(0);

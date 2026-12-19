@@ -1,4 +1,13 @@
 import { useState, useCallback, useEffect } from 'react';
+import {
+  previewOfferForOpen,
+  previewOfferOutlived,
+  previewOfferPatch,
+  previewOfferSessionOf,
+  type PreviewOffer,
+  type PreviewOfferSession,
+} from '@/lib/previewOffer';
+import PreviewOfferBar from '@/components/PreviewOfferBar';
 import { useSceneStore } from '@/store/useSceneStore';
 import { useProjectFileStore } from '@/store/useProjectFileStore';
 import {
@@ -104,6 +113,12 @@ function isEditableTargetFocused(): boolean {
   return el.isContentEditable === true;
 }
 
+interface OpenPreviewOffer {
+  offer: PreviewOffer;
+  /** The open-project session the offer was made for; it is dropped once that changes. */
+  session: PreviewOfferSession;
+}
+
 export default function App() {
   const [timelineHeight, setTimelineHeight] = useState(220);
   const [toolbarWidth, setToolbarWidth] = useState(readStoredToolbarWidth);
@@ -183,6 +198,18 @@ export default function App() {
   );
   const importFragment = useSceneStore((s) => s.importFragment);
   const { canUndo, canRedo, undo, redo } = useSceneUndoRedo();
+  /** Offer from the latest explicit Open, tied to the open-project session it was made for. */
+  const [previewOffer, setPreviewOffer] = useState<OpenPreviewOffer | null>(null);
+  // Drop the offer as soon as its project is replaced: another file, Save as, or a recovery restore
+  // (in browsers without File System Access both handles stay null, so the session decides).
+  useEffect(
+    () =>
+      useProjectFileStore.subscribe((s) => {
+        const now = previewOfferSessionOf(s);
+        setPreviewOffer((cur) => (cur && previewOfferOutlived(cur.session, now) ? null : cur));
+      }),
+    [],
+  );
 
   useEffect(() => {
     useProjectScenesStore.getState().bootstrapIfNeeded();
@@ -383,10 +410,13 @@ export default function App() {
       const outcome = await openProjectFromDisk();
       if (!outcome) return;
       const { loaded, fileHandle, tauriPath } = outcome;
+      // An earlier offer is dropped only once something was actually opened or imported; a
+      // cancelled prompt or a failed load keeps it for the project that stays open.
       if (loaded.kind === 'fragment') {
         const mode = promptFragmentTimeMode();
         if (mode == null) return;
         importFragment(loaded.data, { timeMode: mode });
+        setPreviewOffer(null);
         return;
       }
       const saved = useProjectFileStore.getState().savedContentKey;
@@ -398,6 +428,9 @@ export default function App() {
         return;
       }
       useProjectScenesStore.getState().loadFromAnyDiskProject(loaded.data);
+      // Loaded: any earlier offer belonged to the project just replaced (also when both file
+      // handles stay null, as with the fallback picker).
+      setPreviewOffer(null);
       if (tauriPath) {
         setActiveTauriPath(tauriPath);
       } else if (fileHandle) {
@@ -408,6 +441,11 @@ export default function App() {
       useProjectFileStore
         .getState()
         .markSaved(currentProjectContentKey(), loaded.data.savedAt);
+      // Opened exactly as saved; previews the file switched off are only offered, never enabled.
+      const offer = previewOfferForOpen(loaded);
+      if (offer) {
+        setPreviewOffer({ offer, session: previewOfferSessionOf(useProjectFileStore.getState()) });
+      }
     } catch (e) {
       // Both are thrown before anything is loaded: the open project and its file stay as they were.
       if (e instanceof DuplicateItemIdError) {
@@ -464,6 +502,7 @@ export default function App() {
           </IconButton>
           <Button
             variant="ghost"
+            data-open-project=""
             onClick={() => void handleLoad()}
             title="Open a project or import a selection fragment (.json / .mtproj)"
           >
@@ -497,6 +536,20 @@ export default function App() {
       </header>
 
       <RecoveryBanner isDirty={isDirty} />
+      {previewOffer && (
+        <PreviewOfferBar
+          offer={previewOffer.offer}
+          fallbackFocus={() => document.querySelector<HTMLElement>('[data-open-project]')}
+          onAnswer={(answer) => {
+            setPreviewOffer(null);
+            // Checked again at the moment of consent: the offer must still belong to this project.
+            const now = previewOfferSessionOf(useProjectFileStore.getState());
+            if (previewOfferOutlived(previewOffer.session, now)) return;
+            const patch = previewOfferPatch(previewOffer.offer, answer);
+            if (patch) useSceneStore.getState().setMeasureConfig(patch);
+          }}
+        />
+      )}
       <RemovedSceneBar />
 
       {/* Main content: list, insert rail, canvas, docked properties; export/audio/Copilot float */}

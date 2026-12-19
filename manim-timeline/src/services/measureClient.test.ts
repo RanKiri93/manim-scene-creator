@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAxes, createSegmentStyle, createTextLine, defaultSceneDefaults } from '@/store/factories';
 import { isRenderStopped, measureLine, previewAxes, renderSceneMp4, type RenderProgress } from '@/services/measureClient';
 import { textMeasureSourceKey } from '@/lib/textMeasure';
+import { AXES_PREVIEW_METADATA_VERSION } from '@/lib/axesPreviewRequest';
 import { parseSegments } from '@/lib/textSegments';
 
 describe('measureLine', () => {
@@ -33,28 +34,85 @@ describe('measureLine', () => {
     const item = { ...createTextLine(defaultSceneDefaults()), raw: '$\\frac{$' };
     await expect(measureLine('http://localhost:8765', item, false)).resolves.toEqual({ result: null, error: 'TeX error' });
   });
+
+  it('maps only a strict boolean auto_wrapped to autoWrapped; anything else is unknown', async () => {
+    const item = { ...createTextLine(defaultSceneDefaults()), raw: 'שורה' };
+    const cases: [unknown, boolean | null][] = [
+      [true, true],
+      [false, false],
+      [null, null],
+      [undefined, null],
+      ['true', null],
+      [1, null],
+    ];
+    for (const [wire, expected] of cases) {
+      const response: Record<string, unknown> = { ok: true, width: 2, height: 1 };
+      if (wire !== undefined) response.auto_wrapped = wire;
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(response), { status: 200 })));
+      const { result } = await measureLine('http://localhost:8765', item, false);
+      expect(result!.autoWrapped).toBe(expected);
+    }
+  });
 });
 
 describe('previewAxes anchor contract', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('normalizes finite v1 graph anchors into raster bounds', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, png_base64: 'AA==', png_width: 20, png_height: 10, left: -2, right: 2, top: 1, bottom: -1, offset_ink_x: 0, offset_ink_y: 0, metadata_version: 1, origin_x: .2, origin_y: -.1, x_unit_x: 1, x_unit_y: 0, y_unit_x: 0, y_unit_y: 1, coord_left: -4.8, coord_right: 5.2, coord_top: 2.9, coord_bottom: -3.1 }), { status: 200 })));
+  const anchors = { ok: true, png_base64: 'AA==', png_width: 20, png_height: 10, left: -2, right: 2, top: 1, bottom: -1, offset_ink_x: 0, offset_ink_y: 0, origin_x: .2, origin_y: -.1, x_unit_x: 1, x_unit_y: 0, y_unit_x: 0, y_unit_y: 1, coord_left: -4.8, coord_right: 5.2, coord_top: 2.9, coord_bottom: -3.1 };
+  const v1 = { ...anchors, metadata_version: AXES_PREVIEW_METADATA_VERSION };
+
+  it('the client expects metadata version 2', () => {
+    expect(AXES_PREVIEW_METADATA_VERSION).toBe(2);
+  });
+
+  it('normalizes finite current-version graph anchors into raster bounds', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(v1), { status: 200 })));
     const result = await previewAxes('http://localhost:8766', createAxes(defaultSceneDefaults()));
-    expect(result.bounds).toMatchObject({ metadataVersion: 1, originX: .2, originY: -.1, xUnitX: 1, yUnitY: 1, coordLeft: -4.8, coordRight: 5.2 });
+    expect(result.bounds).toMatchObject({ metadataVersion: 2, originX: .2, originY: -.1, xUnitX: 1, yUnitY: 1, coordLeft: -4.8, coordRight: 5.2 });
     expect(result.error).toBeNull();
   });
 
-  it('rejects old, incomplete, or nonfinite anchor metadata for vector fallback', async () => {
+  it('rejects old (v1), missing, incomplete, or nonfinite anchor metadata for vector fallback', async () => {
     for (const response of [
+      { ...anchors, metadata_version: 1 },
+      { ...anchors, metadata_version: 3 },
       { ok: true, png_base64: 'AA==', png_width: 20, png_height: 10, left: -2, right: 2, top: 1, bottom: -1, offset_ink_x: 0, offset_ink_y: 0 },
-      { ok: true, png_base64: 'AA==', png_width: 20, png_height: 10, left: -2, right: 2, top: 1, bottom: -1, offset_ink_x: 0, offset_ink_y: 0, metadata_version: 1, origin_x: Number.NaN },
+      { ...v1, origin_x: Number.NaN },
     ]) {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(response), { status: 200 })));
       const result = await previewAxes('http://localhost:8766', createAxes(defaultSceneDefaults()));
       expect(result.bounds).toBeNull();
-      expect(result.error).toMatch(/metadata version 1/);
+      expect(result.error).toMatch(/metadata version 2 is missing or invalid; using vector axes/);
     }
+  });
+
+  it('rejects a custom-axes raster from a server that did not apply the per-axis options', async () => {
+    const rail = createAxes(defaultSceneDefaults());
+    rail.axisVisibility = 'x';
+    let sent: Record<string, unknown> = {};
+    for (const response of [v1, { ...v1, axis_options_applied: false }]) {
+      vi.stubGlobal('fetch', vi.fn(async (_u: string, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify(response), { status: 200 });
+      }));
+      const result = await previewAxes('http://localhost:8766', rail);
+      expect(sent.axis_visibility).toBe('x');
+      expect(result.dataUrl).toBeNull();
+      expect(result.bounds).toBeNull();
+      expect(result.error).toMatch(/per-axis/);
+    }
+  });
+
+  it('accepts a custom-axes raster with axis_options_applied, and an ordinary one without it', async () => {
+    const rail = createAxes(defaultSceneDefaults());
+    rail.axisVisibility = 'y';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...v1, axis_options_applied: true }), { status: 200 })));
+    const custom = await previewAxes('http://localhost:8766', rail);
+    expect(custom.bounds).not.toBeNull();
+    expect(custom.error).toBeNull();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(v1), { status: 200 })));
+    const ordinary = await previewAxes('http://localhost:8766', createAxes(defaultSceneDefaults()));
+    expect(ordinary.bounds).not.toBeNull();
   });
 });
 

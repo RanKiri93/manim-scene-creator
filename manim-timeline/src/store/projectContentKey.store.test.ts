@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PROJECT_VERSION } from '@/lib/constants';
-import { createTextLine, defaultFrames, defaultSceneDefaults } from '@/store/factories';
-import { currentProjectContentKey, useProjectScenesStore } from '@/store/useProjectScenesStore';
+import { fingerprintSceneDiskPayload } from '@/lib/sceneFingerprint';
+import { previewOfferForOpen, previewOfferPatch } from '@/lib/previewOffer';
+import { createAxes, createTextLine, defaultFrames, defaultSceneDefaults } from '@/store/factories';
+import { currentProjectContentKey, snapshotEditorToDiskPayload, useProjectScenesStore } from '@/store/useProjectScenesStore';
 import { useSceneStore } from '@/store/useSceneStore';
-import { MULTISCENE_PROJECT_KIND, type MultiSceneProjectFile } from '@/types/scene';
+import { MULTISCENE_PROJECT_KIND, type MeasureResult, type MultiSceneProjectFile } from '@/types/scene';
 
 function project(): MultiSceneProjectFile {
   const scene = (id: string) => {
@@ -60,4 +62,45 @@ describe('currentProjectContentKey', () => {
     seen.add(currentProjectContentKey());
     expect(seen.size).toBe(4);
   });
+
+  it('wrap evidence alone changes neither the content key nor the video fingerprint', () => {
+    // Measured geometry is part of the video; only the evidence differs between these two.
+    useSceneStore.getState().setMeasureResult('line-one', { ...measured, autoWrapped: null }, null);
+    const before = sceneVideoFingerprint();
+    useSceneStore.getState().setMeasureResult('line-one', { ...measured, autoWrapped: true }, null);
+    expect(currentProjectContentKey()).toBe(opened);
+    expect(sceneVideoFingerprint()).toBe(before);
+  });
+
+  it('only consent to the preview offer changes the settings, and that counts as an unsaved change', () => {
+    const offer = previewOfferForOpen({ kind: 'project', data: project() });
+    expect(offer?.kind).toBe('serverOff');
+    // Keep off / dismiss: nothing to apply.
+    expect(previewOfferPatch(offer, 'keepOff')).toBeNull();
+    expect(currentProjectContentKey()).toBe(opened);
+    const before = useSceneStore.getState().measureConfig;
+    useSceneStore.getState().setMeasureConfig(previewOfferPatch(offer, 'enable')!);
+    expect(useSceneStore.getState().measureConfig).toEqual({ ...before, enabled: true, includePreview: true });
+    expect(currentProjectContentKey()).not.toBe(opened);
+  });
+
+  it('v49 rendering choices are edits', () => {
+    const axes = createAxes(defaultSceneDefaults(), 0);
+    useSceneStore.getState().addItem(axes);
+    const withAxes = currentProjectContentKey();
+    const videoBefore = sceneVideoFingerprint();
+    useSceneStore.getState().updateItem(axes.id, { axisVisibility: 'x' });
+    expect(currentProjectContentKey()).not.toBe(withAxes);
+    expect(sceneVideoFingerprint()).not.toBe(videoBefore);
+  });
 });
+
+const measured = {
+  width: 2, height: 1, widthInk: 2, heightInk: 1, offsetInkX: 0, offsetInkY: 0, inkLeftX: -1, inkRightX: 1,
+  inkTopY: 0.5, inkBottomY: -0.5, bboxLeft: -1, bboxRight: 1, bboxTop: 0.5, bboxBottom: -0.5,
+  pngBase64: null, pngWidth: null, pngHeight: null, segmentMeasures: null, mathChildMeasures: null,
+} satisfies MeasureResult;
+
+function sceneVideoFingerprint(): string {
+  return fingerprintSceneDiskPayload(snapshotEditorToDiskPayload());
+}

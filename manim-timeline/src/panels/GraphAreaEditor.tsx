@@ -364,6 +364,12 @@ export default function GraphAreaEditor({ item }: GraphAreaEditorProps) {
           step={0.05}
         />
       </div>
+      {item.fillOpacity < 1 && (
+        <p className="m-0 -mt-1 text-meta text-chalk-faint leading-snug">
+          A see-through fill mixes with what is underneath, so on a black background it looks darker
+          than its colour. For a lighter tint, pick a lighter colour.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <ColorPicker value={item.strokeColor} onChange={(c) => set({ strokeColor: c })} />
         <NumberInput label="Stroke width" value={item.strokeWidth} onChange={(v) => set({ strokeWidth: Math.max(0, v) })} min={0} step={0.5} />

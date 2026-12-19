@@ -5,7 +5,7 @@ import { MEASURE_DEBOUNCE_MS } from '@/lib/constants';
 import { matrixMeasureKey } from '@/lib/matrix';
 import { matrixStates } from '@/lib/matrixSteps';
 import { textMeasureIssue, textMeasureSourceKey } from '@/lib/textMeasure';
-import type { ItemId, MatrixItem, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
+import type { ItemId, MatrixItem, MeasureConfig, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
 
 /**
  * Keep every matrix in the scene measured, and the result of each of its matrix steps: whenever
@@ -107,6 +107,23 @@ export function staleTextLines(
 }
 
 /**
+ * Whether a text-line measure answer may be stored: the line still exists and still has the key the
+ * request was made under, judged with the **current** settings, and those settings still ask the
+ * same server. A slow answer to a request made before previews were enabled (no picture) or before
+ * the server address changed is dropped; the request for the new key is already queued.
+ */
+export function measureResponseIsCurrent(
+  current: SceneItem | undefined,
+  key: string,
+  requestUrl: string,
+  config: Pick<MeasureConfig, 'enabled' | 'url' | 'includePreview'>,
+): current is TextLineItem {
+  if (current?.kind !== 'textLine') return false;
+  if (!config.enabled || config.url !== requestUrl) return false;
+  return textLineMeasureKey(current, config.includePreview) === key;
+}
+
+/**
  * Keep every text line in the scene measured: when a line is created or its typeset fields change
  * (by the user, the Copilot, a paste or an undo), wait for edits to settle, then ask the measure
  * server for its geometry and preview. Runs for all lines, not just the inspected one, so a batch
@@ -131,10 +148,10 @@ export function useMeasureTextLines() {
       }
       const queue = [...stale];
       const save = (id: ItemId, key: string, result: MeasureResult | null, error: string | null) => {
-        const current = useSceneStore.getState().items.get(id);
-        // Changed since the request: its new key is already queued by a later run.
-        if (current?.kind !== 'textLine' || textLineMeasureKey(current, includePreview) !== key) return;
-        useSceneStore.getState().setMeasureResult(id, result, error);
+        const st = useSceneStore.getState();
+        // Changed since the request (the line or the settings): its new key is already queued.
+        if (!measureResponseIsCurrent(st.items.get(id), key, url, st.measureConfig)) return;
+        st.setMeasureResult(id, result, error);
       };
       const worker = async () => {
         for (let next = queue.shift(); next; next = queue.shift()) {

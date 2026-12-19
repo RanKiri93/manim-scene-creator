@@ -58,6 +58,8 @@ export function buildGraphAnnotationLayout(args: {
   pxPerUnit: number;
   /** Plot slope at the dot, for `{slope}` in `dot.valueTemplate` (null = no slope there). */
   slope?: number | null;
+  /** Curve parameter for `{t}` (`liveValueParameter`; null = none, shown as `?`). */
+  parameter?: number | null;
 }): GraphAnnotationLayout {
   const { dot, point, coordinate, radiusPx, pxPerUnit } = args;
   const labelFontSize = Number.isFinite(dot.labelFontSize) ? dot.labelFontSize! : 18;
@@ -74,7 +76,11 @@ export function buildGraphAnnotationLayout(args: {
   const coordinateText = dot.showCoordinates !== true
     ? null
     : dot.valueTemplate?.trim()
-      ? formatLiveValueText(dot.valueTemplate, { ...coordinate, slope: args.slope ?? null }, precision)
+      ? formatLiveValueText(
+          dot.valueTemplate,
+          { ...coordinate, slope: args.slope ?? null, t: args.parameter ?? null },
+          precision,
+        )
       : `(${formatLiveNumber(coordinate.x, precision)}, ${formatLiveNumber(coordinate.y, precision)})`;
   const fixedLabel = dot.label.trim()
     ? annotation(dot.label.trim(), labelDirection, {

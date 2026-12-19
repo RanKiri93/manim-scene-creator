@@ -26,6 +26,8 @@ const NOT_IN_VIDEO = new Set([
   'previewDataUrl',
   'measureError',
   'measureKey',
+  // Advisory evidence from the measure server (did TeX wrap the line); not geometry.
+  'autoWrapped',
   'axisPreviewDataUrl',
   'axisPreviewError',
   'timelineMarkers',

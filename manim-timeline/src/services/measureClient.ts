@@ -22,6 +22,7 @@ import { textMeasureSourceKey } from '@/lib/textMeasure';
 import {
   AXES_PREVIEW_METADATA_VERSION,
   type AxesPreviewRequestBody,
+  axesPreviewNeedsAxisOptions,
   buildAxesPreviewRequestBody,
 } from '@/lib/axesPreviewRequest';
 
@@ -86,6 +87,8 @@ interface MeasureResponseBody {
   png_height?: number;
   segment_boxes?: SegmentBoxBody[];
   math_child_boxes?: MathSegmentChildrenBody[];
+  /** Stage 4: true when TeX wrapped the line itself, false when not, null/absent when unknown. */
+  auto_wrapped?: boolean | null;
   error?: string;
 }
 
@@ -205,6 +208,8 @@ export async function measureLine(
     segmentMeasures,
     mathChildMeasures,
     measureKey,
+    // Only a strict boolean counts as evidence; anything else (old server, unknown) is null.
+    autoWrapped: typeof j.auto_wrapped === 'boolean' ? j.auto_wrapped : null,
   };
 
   return { result, error: null };
@@ -318,6 +323,8 @@ interface AxesPreviewResponseBody {
   coord_right?: number;
   coord_top?: number;
   coord_bottom?: number;
+  /** Stage 4: true when the server applied `axis_visibility` / per-axis ticks and tips. */
+  axis_options_applied?: boolean;
   error?: string;
 }
 
@@ -361,7 +368,19 @@ export async function previewAxes(
   const b64 = j.png_base64?.trim();
   const dataUrl = b64 ? `data:image/png;base64,${b64}` : null;
   const anchorValues = [j.origin_x, j.origin_y, j.x_unit_x, j.x_unit_y, j.y_unit_x, j.y_unit_y, j.coord_left, j.coord_right, j.coord_top, j.coord_bottom];
+  // Anchors from any other metadata version (an older server) are not trusted: vector fallback.
   const hasV1Anchors = j.metadata_version === AXES_PREVIEW_METADATA_VERSION && anchorValues.every((value) => typeof value === 'number' && Number.isFinite(value));
+  // A server that ignored per-axis options drew the ordinary axes: its picture would be wrong.
+  const optionsOk = !axesPreviewNeedsAxisOptions(body) || j.axis_options_applied === true;
+  if (dataUrl && !optionsOk) {
+    return {
+      dataUrl: null,
+      pngWidth: null,
+      pngHeight: null,
+      bounds: null,
+      error: 'preview_axes: this measure server does not support per-axis display; using vector axes.',
+    };
+  }
   const bounds =
     dataUrl &&
     hasV1Anchors &&
@@ -401,7 +420,7 @@ export async function previewAxes(
     error: !dataUrl
       ? 'preview_axes: raster image is unavailable; using vector axes.'
       : !bounds
-        ? 'preview_axes: origin-anchor metadata version 1 is missing or invalid; using vector axes.'
+        ? `preview_axes: origin-anchor metadata version ${AXES_PREVIEW_METADATA_VERSION} is missing or invalid; using vector axes.`
         : null,
   };
 }

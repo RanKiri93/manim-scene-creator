@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   dropStaleTextMeasures,
+  textMeasureAutoWrapped,
   textMeasureIssue,
   textMeasureSourceKey,
   withoutTextMeasure,
@@ -30,6 +31,28 @@ function measure(patch: Partial<MeasureResult> = {}): MeasureResult {
 const box = (isMath?: boolean | null): SegmentLocalBox => ({ cx: 0, cy: 0, w: 1, h: 1, isMath });
 /** Three parsed segments: text, math, text. */
 const THREE = 'אם $a$ אז';
+
+describe('textMeasureAutoWrapped', () => {
+  const keyed = (raw: string, patch: Partial<MeasureResult>, linePatch: Partial<TextLineItem> = {}) => {
+    const l = line(raw, linePatch);
+    return { ...l, measure: measure({ measureKey: textMeasureSourceKey(l), ...patch }) };
+  };
+
+  it('is true only for positive evidence on a current, keyed measurement', () => {
+    expect(textMeasureAutoWrapped(keyed(THREE, { autoWrapped: true }))).toBe(true);
+    expect(textMeasureAutoWrapped(keyed(THREE, { autoWrapped: false }))).toBe(false);
+    expect(textMeasureAutoWrapped(keyed(THREE, { autoWrapped: null }))).toBe(false);
+    expect(textMeasureAutoWrapped(keyed(THREE, {}))).toBe(false);
+  });
+
+  it('is false for an edited line, an unkeyed result, an error or contradicting boxes', () => {
+    const wrapped = keyed(THREE, { autoWrapped: true });
+    expect(textMeasureAutoWrapped({ ...wrapped, raw: 'אחר' })).toBe(false);
+    expect(textMeasureAutoWrapped({ ...wrapped, measure: { ...wrapped.measure, measureKey: null } })).toBe(false);
+    expect(textMeasureAutoWrapped({ ...wrapped, measureError: 'TeX error' })).toBe(false);
+    expect(textMeasureAutoWrapped({ ...wrapped, segmentMeasures: [box(), box()] })).toBe(false);
+  });
+});
 
 describe('textMeasureSourceKey', () => {
   it('keys typesetting inputs, not colour, timing, placement or id', () => {

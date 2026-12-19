@@ -91,6 +91,38 @@ describe('buildAxesCreatePreviewSpec', () => {
     expect(spec.yNumberLabels.map((n) => n.text)).toEqual(['-3', '-2', '-1', '1', '2']);
   });
 
+  it('x rail: no y line, tip, ticks, numbers or label, even when complete', () => {
+    const rail = { ...axes, axisVisibility: 'x' as const, yLabel: 'y' };
+    const spec = buildAxesCreatePreviewSpec({ axes: rail, time: rail.startTime + rail.duration, itemsMap, ...geom });
+    expect(spec.xAxisPoints.length).toBe(4);
+    expect(spec.yAxisPoints).toEqual([]);
+    expect(spec.yTip).toBeNull();
+    expect(spec.yTickSegments).toEqual([]);
+    expect(spec.yNumberLabels).toEqual([]);
+    expect(spec.yAxisLabel).toBeNull();
+  });
+
+  it('y rail, tips opposite: x hidden, y without tip runs to the end', () => {
+    const rail = { ...axes, axisVisibility: 'y' as const, includeTip: true, yTip: false };
+    const spec = buildAxesCreatePreviewSpec({ axes: rail, time: rail.startTime + rail.duration, itemsMap, ...geom });
+    expect(spec.xAxisPoints).toEqual([]);
+    expect(spec.xTip).toBeNull();
+    expect(spec.yTip).toBeNull();
+    expect(spec.yAxisPoints[3]).toBe(-geom.axH / 2);
+    // No tip on y: the top tick at yMax is kept.
+    expect(spec.yNumberLabels.map((n) => n.text)).toEqual(['-3', '-2', '-1', '1', '2', '3']);
+  });
+
+  it('ticks off, numbers on: numbers stay at the tick places with no ticks drawn', () => {
+    const noTicks = { ...axes, xTicks: false };
+    const done = axes.startTime + axes.duration;
+    const spec = buildAxesCreatePreviewSpec({ axes: noTicks, time: done, itemsMap, ...geom });
+    const ordinary = buildAxesCreatePreviewSpec({ axes, time: done, itemsMap, ...geom });
+    expect(spec.xTickSegments).toEqual([]);
+    expect(spec.xNumberLabels.map((n) => [n.text, n.x])).toEqual(ordinary.xNumberLabels.map((n) => [n.text, n.x]));
+    expect(spec.yTickSegments.length).toBe(5);
+  });
+
   it('complete: pointer metrics scale with pxPerUnit and tipHeight', () => {
     const time = axes.startTime + axes.duration;
     const specWide = buildAxesCreatePreviewSpec({

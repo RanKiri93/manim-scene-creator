@@ -70,4 +70,15 @@ describe('searchScenes', () => {
     dot.dot.valueTemplate = 'f(x) = {y}';
     expect([axes, dot].flatMap(itemTextFields).map((f) => f.key)).toEqual(['xLabel', 'dotLabel', 'valueTemplate']);
   });
+
+  it('protects {t} and spaced placeholders in a live value, but not TeX arguments', () => {
+    const dot = createGraphDotItem('a', 0);
+    dot.dot.valueTemplate = 't = {t}, { t }, x^{t}';
+    const field = itemTextFields(dot).find((f) => f.key === 'valueTemplate')!;
+    const replaced = replaceSpans(field.value, findMatches(field, 't', ALL), 's').text;
+    expect(replaced).toBe('s = {t}, { t }, x^{s}');
+    dot.dot.valueTemplate = '{x} {y} {slope} {t}';
+    const all = itemTextFields(dot).find((f) => f.key === 'valueTemplate')!;
+    for (const q of ['x', 'y', 'slope', 't']) expect(findMatches(all, q, ALL)).toEqual([]);
+  });
 });

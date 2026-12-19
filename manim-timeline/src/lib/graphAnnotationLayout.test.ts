@@ -24,4 +24,15 @@ describe('graph annotation layout', () => {
     expect(layout.fixedLabel).not.toHaveProperty('bold');
     expect(layout.fixedLabel).not.toHaveProperty('italic');
   });
+
+  it('fills {t} from the curve parameter, distinct from x, and shows ? without one', () => {
+    const dot = createGraphDot();
+    dot.showCoordinates = true;
+    dot.valueTemplate = 't = {t}, x = {x}';
+    dot.coordinatePrecision = 2;
+    const args = { dot, point: { x: 0, y: 0 }, coordinate: { x: 0.5, y: 0.25 }, radiusPx: 4, pxPerUnit: 100 };
+    expect(buildGraphAnnotationLayout({ ...args, parameter: 1.2345 }).coordinateText).toBe('t = 1.23, x = 0.50');
+    expect(buildGraphAnnotationLayout({ ...args, parameter: null }).coordinateText).toBe('t = ?, x = 0.50');
+    expect(buildGraphAnnotationLayout(args).coordinateText).toBe('t = ?, x = 0.50');
+  });
 });

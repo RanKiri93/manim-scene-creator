@@ -8,6 +8,7 @@ import type {
 } from '@/types/scene';
 import {
   functionSeriesChildStartOffset,
+  functionSeriesHasErrors,
   functionSeriesIndices,
   resolveFunctionSeriesDisplayMode,
   resolveFunctionSeriesN,
@@ -40,7 +41,6 @@ function compileFn(
   jsExpr: string,
 ): ((n: number, x: number) => number) | null {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
     return new Function('n', 'x', `"use strict"; return (${jsExpr});`) as (
       n: number,
       x: number,
@@ -327,6 +327,48 @@ export function buildFunctionSeriesDrawSpec(
     opacity: 1,
   });
   return { layers };
+}
+
+/**
+ * The index shown by a function series' `n = k` label at `localSeconds` after the series'
+ * effective start, or null when no index shows (before start, invalid/disabled, empty or no
+ * valid expression). It is the latest n whose curve has begun (the destination from the start of
+ * a replacement morph), held across waits and after the final curve. A series that is visible at
+ * scene start in accumulation mode shows its last index from time zero. Uses the same per-n
+ * schedule as the curves (`functionSeriesChildStartOffset`), so preview and export agree.
+ */
+export function functionSeriesIndexAt(item: GraphFunctionSeriesItem, localSeconds: number): number | null {
+  if (!Number.isFinite(localSeconds) || localSeconds < 0) return null;
+  if (functionSeriesHasErrors(item)) return null;
+  if (typeof item.jsExpr !== 'string' || !item.jsExpr.trim() || !compileFn(item.jsExpr)) return null;
+  const indices = functionSeriesIndices(item);
+  if (indices.length === 0) return null;
+  if (isVisibleAtSceneStartItem(item) && item.mode === 'accumulation') return indices[indices.length - 1]!;
+  let latest: number | null = null;
+  for (const n of indices) {
+    if (localSeconds >= functionSeriesChildStartOffset(item, n)) latest = n;
+  }
+  return latest;
+}
+
+/** The label text for index `n` (`n = 3`); the exporter writes the same string as math. */
+export function functionSeriesIndexLabelText(n: number): string {
+  return `n = ${n}`;
+}
+
+/** Index label style, shared with export: font size (Manim units, as `font_size`) and colour. */
+export const FUNCTION_SERIES_INDEX_LABEL_FONT_SIZE = 28;
+export const FUNCTION_SERIES_INDEX_LABEL_COLOR = '#f8fafc';
+/** Inset of the label's top-right ink edge from the axes domain's top-right corner, in scene units. */
+export const FUNCTION_SERIES_INDEX_LABEL_INSET = 0.15;
+
+/**
+ * Anchor (graph coordinates) of the index label: the axes domain's top-right corner
+ * (`xRange[1]`, `yRange[1]`). The label's top-right ink edge sits `FUNCTION_SERIES_INDEX_LABEL_INSET`
+ * scene units left of and below this point.
+ */
+export function functionSeriesIndexLabelAnchor(axes: Pick<AxesItem, 'xRange' | 'yRange'>): { x: number; y: number } {
+  return { x: axes.xRange[1], y: axes.yRange[1] };
 }
 
 /** Map a Konva lineStyle to a dash array in px (undefined for solid). */

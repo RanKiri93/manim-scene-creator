@@ -129,6 +129,19 @@ export default function GraphFieldEditor({ item }: GraphFieldEditorProps) {
                 ))}
               </div>
             </div>
+            <label className="flex items-center gap-2 text-ctl text-chalk-dim cursor-pointer">
+              <input
+                type="checkbox"
+                checked={item.directionOnly === true}
+                onChange={(e) => set({ directionOnly: e.target.checked })}
+                className="accent-highlight"
+              />
+              Equal-length arrows
+            </label>
+            <span className="-mt-1 text-meta text-chalk-faint leading-snug">
+              Every arrow gets the same length and shows only the direction. Colours still follow
+              the true length, and stream lines are unchanged. Zero vectors are left out.
+            </span>
           </>
         )}
 

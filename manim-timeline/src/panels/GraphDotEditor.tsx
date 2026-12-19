@@ -9,7 +9,7 @@ import FloatingPanel from '@/components/FloatingPanel';
 import AxesIdSelect from './AxesIdSelect';
 import AudioBindingSelect from './AudioBindingSelect';
 import PropertyTabs from './PropertyTabs';
-import { parseLiveValueTemplate } from '@/lib/graphLiveValue';
+import { parseLiveValueTemplate, templateUsesParameter } from '@/lib/graphLiveValue';
 import VisibleAtSceneStartRow from './VisibleAtSceneStartRow';
 
 interface GraphDotEditorProps {
@@ -39,6 +39,10 @@ export default function GraphDotEditor({ item }: GraphDotEditorProps) {
   const graphPlots = [...itemsMap.values()].filter((candidate) => candidate.kind === 'graphPlot' && candidate.axesId === item.axesId);
   const graphCurves = [...itemsMap.values()].filter((candidate) => candidate.kind === 'graphCurve' && candidate.axesId === item.axesId);
   const sourceDiagnostics = graphMotionDiagnostics(item.id);
+  // `{t}` needs a curve parameter: only a dot attached to a parametric curve has one (free dots
+  // cannot follow a parametric curve).
+  const usesT = templateUsesParameter(dot.valueTemplate);
+  const onParametricCurve = attachment.kind === 'parametric';
   const closeLabels = useCallback((restoreFocus = true) => {
     setLabelsOpen(false);
     if (restoreFocus) requestAnimationFrame(() => labelsTriggerRef.current?.focus());
@@ -228,8 +232,15 @@ export default function GraphDotEditor({ item }: GraphDotEditorProps) {
                 className="mt-1 block w-full rounded-ctl border border-rule bg-raised px-2 py-1 font-mono"
               />
               <span className="mt-1 block text-meta text-chalk-faint">
-                {'{x}, {y}, {slope} מתעדכנים בכל פריים, למשל f(x) = {y}. ריק = (x, y).'}
+                {onParametricCurve
+                  ? '{x}, {y}, {slope}, {t} מתעדכנים בכל פריים, למשל f(x) = {y}. {t} הוא פרמטר העקומה. ריק = (x, y).'
+                  : '{x}, {y}, {slope} מתעדכנים בכל פריים, למשל f(x) = {y}. ריק = (x, y).'}
               </span>
+              {usesT && !onParametricCurve && (
+                <span className="mt-1 block text-meta text-warn">
+                  {'{t} הוא פרמטר של עקומה פרמטרית, והנקודה לא נמצאת על עקומה כזו, ולכן יוצג ?. חברו את הנקודה לעקומה פרמטרית או השתמשו ב-{x}.'}
+                </span>
+              )}
               {unknownLiveKeys.length > 0 && (
                 <span className="mt-1 block text-meta text-warn">{`לא מוכר: {${unknownLiveKeys.join('}, {')}}`}</span>
               )}

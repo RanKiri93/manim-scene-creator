@@ -34,6 +34,7 @@ import { migrateItemsToV43 } from '@/lib/migrateProjectToV43';
 import { migrateItemsToV44 } from '@/lib/migrateProjectToV44';
 import { migrateItemsToV47 } from '@/lib/migrateProjectToV47';
 import { migrateItemsToV48 } from '@/lib/migrateProjectToV48';
+import { migrateItemsToV49 } from '@/lib/migrateProjectToV49';
 import { assertUniqueSceneItemIds, type ItemIdContext } from '@/lib/sceneItemIds';
 import { dropStaleTextMeasures } from '@/lib/textMeasure';
 import type { SceneItem } from '@/types/scene';
@@ -144,6 +145,9 @@ export function migrateItemsToCurrentVersion(
   }
   if (fileVersion < 48) {
     migrated = migrateItemsToV48(migrated);
+  }
+  if (fileVersion < 49) {
+    migrated = migrateItemsToV49(migrated);
   }
   // Not a version step: a text cache that contradicts its source is dropped in every file,
   // including current ones, fragments and inactive scenes, so it is measured again.

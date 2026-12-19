@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createAxes, defaultSceneDefaults } from '@/store/factories';
 import {
   AXES_PREVIEW_METADATA_VERSION,
+  axesPreviewNeedsAxisOptions,
   axesPreviewVisualKey,
+  axisVisibilityOf,
   buildAxesPreviewRequestBody,
+  resolveAxisDisplay,
+  storedAxisTip,
 } from '@/lib/axesPreviewRequest';
 
 describe('axesPreviewRequest', () => {
@@ -50,5 +54,82 @@ describe('axesPreviewRequest', () => {
     b.duration = 0.5;
     b.layer = 7;
     expect(axesPreviewVisualKey(a)).toBe(axesPreviewVisualKey(b));
+  });
+
+  it('ordinary axes send no per-axis fields, so their key stays as before v49', () => {
+    const legacy = createAxes(defaultSceneDefaults(), 0);
+    delete legacy.axisVisibility;
+    delete legacy.xTicks;
+    delete legacy.yTicks;
+    const current = createAxes(defaultSceneDefaults(), 0);
+    const body = buildAxesPreviewRequestBody(current);
+    expect(body).not.toHaveProperty('axis_visibility');
+    expect(axesPreviewNeedsAxisOptions(body)).toBe(false);
+    expect(axesPreviewVisualKey(current)).toBe(axesPreviewVisualKey(legacy));
+    // Explicit tips equal to includeTip are still ordinary.
+    current.xTip = current.includeTip;
+    expect(buildAxesPreviewRequestBody(current)).not.toHaveProperty('x_tip');
+  });
+
+  it('custom display sends all five stage-4 fields and changes the key per option', () => {
+    const ax = createAxes(defaultSceneDefaults(), 0);
+    ax.includeTip = true;
+    ax.axisVisibility = 'x';
+    ax.xTicks = false;
+    const body = buildAxesPreviewRequestBody(ax);
+    expect(body).toMatchObject({ axis_visibility: 'x', x_ticks: false, y_ticks: true, x_tip: true, y_tip: true });
+    expect(axesPreviewNeedsAxisOptions(body)).toBe(true);
+    const keys = new Set<string>();
+    for (const patch of [{}, { axisVisibility: 'y' as const }, { yTicks: false }, { xTip: false }, { yTip: false }]) {
+      keys.add(axesPreviewVisualKey({ ...ax, ...patch }));
+    }
+    expect(keys.size).toBe(5);
+  });
+});
+
+describe('resolveAxisDisplay', () => {
+  it('defaults: both axes, ticks on, tips follow includeTip', () => {
+    const ax = createAxes(defaultSceneDefaults(), 0);
+    ax.includeTip = false;
+    ax.includeNumbers = true;
+    delete ax.axisVisibility;
+    delete ax.xTicks;
+    delete ax.yTicks;
+    const d = resolveAxisDisplay(ax);
+    expect(d.custom).toBe(false);
+    expect(d.x).toEqual({ visible: true, ticks: true, tip: false, numbers: true, label: ax.xLabel.trim() });
+  });
+
+  it('a hidden axis masks its decorations but keeps the stored settings', () => {
+    const ax = createAxes(defaultSceneDefaults(), 0);
+    ax.includeNumbers = true;
+    ax.axisVisibility = 'y';
+    ax.xLabel = 't';
+    const d = resolveAxisDisplay(ax);
+    expect(d.x).toEqual({ visible: false, ticks: false, tip: false, numbers: false, label: '' });
+    expect(d.y.visible).toBe(true);
+    expect(d.custom).toBe(true);
+    expect(ax.xLabel).toBe('t');
+  });
+
+  it('storedAxisTip: own setting, else includeTip, regardless of visibility', () => {
+    const ax = createAxes(defaultSceneDefaults(), 0);
+    ax.includeTip = false;
+    ax.axisVisibility = 'y';
+    expect(storedAxisTip(ax, 'x')).toBe(false);
+    ax.xTip = true;
+    expect(storedAxisTip(ax, 'x')).toBe(true);
+    expect(resolveAxisDisplay(ax).x.tip).toBe(false); // hidden axis draws no tip
+    expect(storedAxisTip(ax, 'y')).toBe(false);
+    expect(axisVisibilityOf({ axisVisibility: 'bogus' as never })).toBe('both');
+  });
+
+  it('tips opposite to each other', () => {
+    const ax = createAxes(defaultSceneDefaults(), 0);
+    ax.includeTip = true;
+    ax.yTip = false;
+    const d = resolveAxisDisplay(ax);
+    expect([d.x.tip, d.y.tip]).toEqual([true, false]);
+    expect(d.custom).toBe(true);
   });
 });

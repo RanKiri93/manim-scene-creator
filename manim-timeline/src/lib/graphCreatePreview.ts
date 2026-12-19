@@ -200,7 +200,9 @@ function manimStrokePx(width: number | undefined, scenePxPerUnit: number): numbe
 /**
  * Full tick segments in local px, ordered and oriented like Manim's: x ticks left to right,
  * each drawn bottom to top; y ticks bottom to top, each drawn right to left. Tick values follow
- * Manim (`manimAxisTickValues`): no origin tick, no tick under a tip.
+ * Manim (`manimAxisTickValues`): no origin tick, no tick under that axis's tip. Segments exist at
+ * every tick place even when ticks are off (numbers are anchored to them); whether a tick is drawn
+ * is decided by the create plan.
  */
 export function buildAxesTickSegments(params: {
   axes: AxesItem;
@@ -323,17 +325,18 @@ export function buildAxesCreatePreviewSpec(args: {
   const xLine = -axW / 2 + ox;
   const xEnd = axW / 2;
   const yEnd = -axH / 2;
-  const tip = !!axes.includeTip;
+  const { x: xShow, y: yShow } = plan.display;
 
-  // Axis lines stop at the tip base; the tip is its own piece.
-  const xLineSeg = [-axW / 2, yLine, xEnd - (tip ? pointers.xPointerLength : 0), yLine];
-  const yLineSeg = [xLine, axH / 2, xLine, yEnd + (tip ? pointers.yPointerLength : 0)];
-  const xLineP = partProgress('xLine');
-  const yLineP = partProgress('yLine');
+  // Axis lines stop at the tip base; the tip is its own piece. A hidden axis draws nothing
+  // (its invisible shaft still takes its `Create` slot in the plan).
+  const xLineSeg = [-axW / 2, yLine, xEnd - (xShow.tip ? pointers.xPointerLength : 0), yLine];
+  const yLineSeg = [xLine, axH / 2, xLine, yEnd + (yShow.tip ? pointers.yPointerLength : 0)];
+  const xLineP = xShow.visible ? partProgress('xLine') : 0;
+  const yLineP = yShow.visible ? partProgress('yLine') : 0;
   const xAxisPoints = xLineP > 0 ? partialSegment(xLineSeg, xLineP) : [];
   const yAxisPoints = yLineP > 0 ? partialSegment(yLineSeg, yLineP) : [];
-  const xTipP = tip ? partProgress('xTip') : 0;
-  const yTipP = tip ? partProgress('yTip') : 0;
+  const xTipP = xShow.tip ? partProgress('xTip') : 0;
+  const yTipP = yShow.tip ? partProgress('yTip') : 0;
   const xTip = xTipP > 0 ? { points: [xEnd - 1, yLine, xEnd, yLine], opacity: xTipP } : null;
   const yTip = yTipP > 0 ? { points: [xLine, yEnd + 1, xLine, yEnd], opacity: yTipP } : null;
 
@@ -458,6 +461,8 @@ export function buildGraphDotPreviewSpec(args: {
   graphToLocal?: (gx: number, gy: number) => { x: number; y: number };
   /** Plot slope at the dot for a `{slope}` live value. */
   slope?: number | null;
+  /** Curve parameter for a `{t}` live value (`liveValueParameter`); null/absent shows `?`. */
+  parameter?: number | null;
 }): GraphDotPreviewSpec {
   const { dot, axW, axH, xMin, xMax, yMin, yMax, scenePxPerUnit, axes, graphToLocal } = args;
   const xSpan = xMax - xMin;
@@ -469,7 +474,7 @@ export function buildGraphDotPreviewSpec(args: {
     Number.isFinite(dot.radius) && dot.radius > 0
       ? Math.max(1, dot.radius * scenePxPerUnit)
       : Math.max(1, 0.08 * scenePxPerUnit);
-  const annotations = buildGraphAnnotationLayout({ dot, point: { x, y }, coordinate: { x: dot.dx, y: dot.dy }, radiusPx: radius, pxPerUnit: scenePxPerUnit, slope: args.slope });
+  const annotations = buildGraphAnnotationLayout({ dot, point: { x, y }, coordinate: { x: dot.dx, y: dot.dy }, radiusPx: radius, pxPerUnit: scenePxPerUnit, slope: args.slope, parameter: args.parameter });
   return {
     x,
     y,

@@ -1,6 +1,7 @@
 import type { AudioTrackItem, AxesItem, ItemId, SceneItem } from '@/types/scene';
 import { clipAnimationWindow, clipWindowAlpha } from '@/lib/clipWindows';
 import { createProgress } from '@/lib/createPlaybackPreview';
+import { resolveAxisDisplay, type ResolvedAxisDisplay } from '@/lib/axesPreviewRequest';
 
 /**
  * How Manim draws an exported axes, so the canvas preview can draw it the same way.
@@ -100,22 +101,36 @@ export interface AxesCreatePlan {
   parts: AxesCreatePart[];
   /** Total family members with points: the number of equal `Create` slices. */
   members: number;
+  /**
+   * Tick places along each axis (Manim `get_tick_range`, which follows that axis's tip). Numbers
+   * sit here whether or not ticks are drawn; empty for a hidden axis.
+   */
   xTicks: number[];
   yTicks: number[];
   xNumbers: string[];
   yNumbers: string[];
   xLabel: string;
   yLabel: string;
+  /** Effective per-axis display (`resolveAxisDisplay`). */
+  display: ResolvedAxisDisplay;
 }
 
+/**
+ * Family members of the exported axes in `Create` order. Per axis (Manim `NumberLine`): line,
+ * tip (if that axis has one), ticks (if drawn), number glyphs; then the visible axes' labels. A
+ * hidden axis keeps one slot for its invisible shaft (stage 4: the shaft stays in the `Axes` with
+ * opacity 0), so the other axis's timing matches export; its line is not drawn.
+ */
 export function axesCreatePlan(axes: AxesItem): AxesCreatePlan {
-  const tip = !!axes.includeTip;
-  const xTicks = manimAxisTickValues(axes.xRange, tip);
-  const yTicks = manimAxisTickValues(axes.yRange, tip);
-  const xNumbers = axes.includeNumbers ? xTicks.map((v) => manimAxisNumberText(v, axes.xRange[2])) : [];
-  const yNumbers = axes.includeNumbers ? yTicks.map((v) => manimAxisNumberText(v, axes.yRange[2])) : [];
-  const xLabel = typeof axes.xLabel === 'string' ? axes.xLabel.trim() : '';
-  const yLabel = typeof axes.yLabel === 'string' ? axes.yLabel.trim() : '';
+  const display = resolveAxisDisplay(axes);
+  const places = (range: readonly [number, number, number], d: ResolvedAxisDisplay['x']) =>
+    d.visible ? manimAxisTickValues(range, d.tip) : [];
+  const xTicks = places(axes.xRange, display.x);
+  const yTicks = places(axes.yRange, display.y);
+  const xNumbers = display.x.numbers ? xTicks.map((v) => manimAxisNumberText(v, axes.xRange[2])) : [];
+  const yNumbers = display.y.numbers ? yTicks.map((v) => manimAxisNumberText(v, axes.yRange[2])) : [];
+  const xLabel = display.x.label;
+  const yLabel = display.y.label;
 
   const parts: AxesCreatePart[] = [];
   let next = 0;
@@ -123,17 +138,17 @@ export function axesCreatePlan(axes: AxesItem): AxesCreatePlan {
     parts.push({ role, index, first: next, count });
     next += count;
   };
-  const axis = (p: 'x' | 'y', ticks: number[], numbers: string[]) => {
+  const axis = (p: 'x' | 'y', d: ResolvedAxisDisplay['x'], ticks: number[], numbers: string[]) => {
     push(`${p}Line`, 0, 1);
-    if (tip) push(`${p}Tip`, 0, 1);
-    ticks.forEach((_, i) => push(`${p}Tick`, i, 1));
+    if (d.tip) push(`${p}Tip`, 0, 1);
+    if (d.ticks) ticks.forEach((_, i) => push(`${p}Tick`, i, 1));
     numbers.forEach((text, i) => push(`${p}Number`, i, Math.max(1, text.length)));
   };
-  axis('x', xTicks, xNumbers);
-  axis('y', yTicks, yNumbers);
+  axis('x', display.x, xTicks, xNumbers);
+  axis('y', display.y, yTicks, yNumbers);
   if (xLabel) push('xLabel', 0, estimateLabelGlyphs(xLabel));
   if (yLabel) push('yLabel', 0, estimateLabelGlyphs(yLabel));
-  return { parts, members: next, xTicks, yTicks, xNumbers, yNumbers, xLabel, yLabel };
+  return { parts, members: next, xTicks, yTicks, xNumbers, yNumbers, xLabel, yLabel, display };
 }
 
 /**

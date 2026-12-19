@@ -40,25 +40,10 @@ function clamp01(t: number): number {
 }
 
 /**
- * Manim's default `ArrowVectorField` length function:
- *   length_func(norm) = 0.45 * sigmoid(norm)
- * Used to dampen arrow length in scene units before
- * `fit_to_coordinate_system` maps scene->axes data units.
+ * Manim's default `ArrowVectorField` length function and the arrow geometry now live in
+ * `lib/graphFieldDisplay.ts` (shared with export); re-exported here for existing imports.
  */
-export function sigmoid(x: number): number {
-  if (x >= 0) {
-    const e = Math.exp(-x);
-    return 1 / (1 + e);
-  }
-  const e = Math.exp(x);
-  return e / (1 + e);
-}
-
-export const MANIM_ARROW_LENGTH_SCALE = 0.45;
-
-export function manimArrowLengthScene(norm: number): number {
-  return MANIM_ARROW_LENGTH_SCALE * sigmoid(norm);
-}
+export { MANIM_ARROW_LENGTH_SCALE, manimArrowLengthScene, sigmoid } from '@/lib/graphFieldDisplay';
 
 /** Map scalar to hex color along named colormap stops. */
 export function colorForMagnitude(

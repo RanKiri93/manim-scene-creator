@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createTextLine, defaultFrames, defaultSceneDefaults } from '@/store/factories';
 import { useSceneStore } from '@/store/useSceneStore';
 import type { ItemId, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
-import { staleTextLines, textLineMeasureKey } from './measureHooks';
+import { measureResponseIsCurrent, staleTextLines, textLineMeasureKey } from './measureHooks';
 
 function line(id: string, raw: string, patch: Partial<TextLineItem> = {}): TextLineItem {
   const item = createTextLine(defaultSceneDefaults());
@@ -96,6 +96,43 @@ describe('staleTextLines', () => {
     const seen = new Map<ItemId, string>([['a', textLineMeasureKey(a, true)]]);
     const recoloured = { ...a, segments: [{ ...seg, color: '#ff0000' }] };
     expect(staleTextLines(map(recoloured), seen, true, new Map())).toHaveLength(1);
+  });
+
+  it('after enabling previews, a line with cached geometry but no picture is refreshed once', () => {
+    const a = line('a', 'x', { measure: measured, previewDataUrl: null });
+    const seen = new Map<ItemId, string>();
+    // Previews off (as the file was saved): trusted, nothing sent.
+    expect(staleTextLines(map(a), seen, false)).toEqual([]);
+    // Consent turns them on: exactly one refresh, then quiet while it is in flight.
+    expect(staleTextLines(map(a), seen, true).map((s) => s.item.id)).toEqual(['a']);
+    seen.set('a', textLineMeasureKey(a, true));
+    expect(staleTextLines(map(a), seen, true)).toEqual([]);
+  });
+
+  it('never asks again just because wrap evidence is missing', () => {
+    const a = line('a', 'x', { measure: { ...measured, autoWrapped: null }, previewDataUrl: 'data:image/png;base64,AA==' });
+    expect(staleTextLines(map(a), new Map(), true)).toEqual([]);
+  });
+});
+
+describe('measureResponseIsCurrent', () => {
+  const cfg = { enabled: true, url: 'http://m', includePreview: true };
+
+  it('drops a slow pre-consent (no picture) answer once previews are on', () => {
+    const a = line('a', 'x');
+    const preConsentKey = textLineMeasureKey(a, false);
+    expect(measureResponseIsCurrent(a, preConsentKey, 'http://m', { ...cfg, includePreview: false })).toBe(true);
+    expect(measureResponseIsCurrent(a, preConsentKey, 'http://m', cfg)).toBe(false);
+    expect(measureResponseIsCurrent(a, textLineMeasureKey(a, true), 'http://m', cfg)).toBe(true);
+  });
+
+  it('drops answers for an edited or deleted line, another server, or disabled settings', () => {
+    const a = line('a', 'x');
+    const key = textLineMeasureKey(a, true);
+    expect(measureResponseIsCurrent({ ...a, raw: 'y' }, key, 'http://m', cfg)).toBe(false);
+    expect(measureResponseIsCurrent(undefined, key, 'http://m', cfg)).toBe(false);
+    expect(measureResponseIsCurrent(a, key, 'http://other', cfg)).toBe(false);
+    expect(measureResponseIsCurrent(a, key, 'http://m', { ...cfg, enabled: false })).toBe(false);
   });
 });
 

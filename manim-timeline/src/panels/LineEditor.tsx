@@ -11,6 +11,8 @@ import {
 } from '@/lib/textDirectionLint';
 import { effectiveStart } from '@/lib/time';
 import { measureErrorParts } from '@/lib/measureErrorText';
+import { previewOffReason } from '@/lib/previewOffer';
+import { textMeasureAutoWrapped } from '@/lib/textMeasure';
 import { scaleSegmentAnimForLineDuration } from '@/lib/segmentAnimDurations';
 import {
   LATEX_DEFAULT_ENGLISH_FONT,
@@ -151,15 +153,13 @@ export default function LineEditor({ item }: LineEditorProps) {
   const digitCommas = rtlRisks.filter((r) => r.kind === 'digitComma');
   const measureEnabled = useSceneStore((st) => st.measureConfig.enabled);
   const previewsEnabled = useSceneStore((st) => st.measureConfig.includePreview);
-  // Only when the project file itself turned it off; otherwise a missing preview is still coming.
-  const previewOffReason =
-    !item.raw.trim() || item.previewDataUrl || measureError
-      ? null
-      : !measureEnabled
-        ? 'No preview: this project file turns the measure server off, so text is not typeset here. To turn it on, set "enabled": true under "measureConfig" in the file and open it again.'
-        : !previewsEnabled
-          ? 'No preview picture: this project file turns preview pictures off. To see them, set "includePreview": true under "measureConfig" in the file and open it again.'
-          : null;
+  // Only when the project's settings turned it off; otherwise a missing preview is still coming.
+  const previewOffNote = previewOffReason(
+    { enabled: measureEnabled, includePreview: previewsEnabled },
+    { raw: item.raw, previewDataUrl: item.previewDataUrl, hasError: !!measureError },
+  );
+  // Positive evidence only, from a measurement that belongs to the current source.
+  const wrappedByTex = textMeasureAutoWrapped(item);
 
   const animStyle: AnimStyle = item.animStyle ?? 'write';
 
@@ -286,8 +286,14 @@ export default function LineEditor({ item }: LineEditorProps) {
                 .join(', ')}.`}
           </p>
         )}
-        {previewOffReason && (
-          <p className="m-0 mt-1 text-meta text-chalk-faint">{previewOffReason}</p>
+        {previewOffNote && (
+          <p className="m-0 mt-1 text-meta text-chalk-faint">{previewOffNote}</p>
+        )}
+        {wrappedByTex && (
+          <p className="m-0 mt-1 text-meta text-warn">
+            TeX broke this line because it is too wide. Shorten it, or press Enter where the break
+            should go.
+          </p>
         )}
         {measureError && (
           <div role="alert" className="mt-1 text-meta text-danger bg-danger/10 rounded-ctl px-2 py-1">

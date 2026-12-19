@@ -361,6 +361,9 @@ export function createAxes(
     yLabel: 'y',
     includeNumbers: false,
     includeTip: true,
+    axisVisibility: 'both',
+    xTicks: true,
+    yTicks: true,
     axisColor: undefined,
     axisStrokeWidth: undefined,
     tickLength: undefined,
@@ -496,6 +499,7 @@ export function createGraphFunctionSeries(
     perN: {},
     perNErrors: {},
     topLevelError: null,
+    showIndexLabel: false,
   };
   base.duration = Math.max(0.01, functionSeriesTotalDuration(base));
   return base;
@@ -569,6 +573,7 @@ export function createGraphFieldItem(
     colorSchemeMin: 0,
     colorSchemeMax: 2,
     arrowStrokeWidth: DEFAULT_FIELD_ARROW_STROKE_WIDTH,
+    directionOnly: false,
     streamPoints: [],
     streamPlacementActive: false,
     streamDt: 0.05,

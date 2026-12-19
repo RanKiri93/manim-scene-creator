@@ -45,6 +45,27 @@ function legacySingleScene(overrides: Partial<ProjectFile> = {}): ProjectFile {
 }
 
 describe('multisceneNormalize', () => {
+  it('upgrades a v48 multi-scene file to v49 defaults in every scene and keeps v49 choices', () => {
+    const frameConfig = defaultFrames();
+    const legacyAxes = { kind: 'axes', id: 'ax', label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, posSteps: [{ kind: 'absolute' }], xRange: [-2, 2, 1], yRange: [-1, 1, 1], xLabel: 'x', yLabel: 'y', includeNumbers: false, includeTip: false } as unknown as SceneItem;
+    const chosen = { ...legacyAxes, id: 'ax2', axisVisibility: 'x', xTicks: false, yTicks: true, xTip: true } as unknown as SceneItem;
+    const scene = (id: string, items: SceneItem[]) => ({ id, name: id, defaults: legacySingleScene().defaults, frames: frameConfig.frames, startFrameId: frameConfig.startFrameId, items });
+    const v48: MultiSceneProjectFile = {
+      kind: MULTISCENE_PROJECT_KIND,
+      version: 48,
+      savedAt: '2026-01-01',
+      measureConfig: { url: 'x', enabled: true, includePreview: true },
+      activeSceneId: 'a',
+      scenes: [scene('a', [legacyAxes]), scene('b', [{ ...legacyAxes, id: 'ax-b' } as SceneItem, chosen])],
+    };
+    const out = normalizeAnyDiskProjectToMulti(v48);
+    const all = out.scenes.flatMap((s) => s.items);
+    expect(all.find((it) => it.id === 'ax')).toMatchObject({ axisVisibility: 'both', xTicks: true, yTicks: true });
+    expect(all.find((it) => it.id === 'ax-b')).toMatchObject({ axisVisibility: 'both' });
+    expect(all.find((it) => it.id === 'ax2')).toMatchObject({ axisVisibility: 'x', xTicks: false, yTicks: true, xTip: true });
+    expect(all.find((it) => it.id === 'ax')).not.toHaveProperty('xTip');
+  });
+
   it('retains graph-follow references and optional annotation fields across scenes', () => {
     const item = { kind: 'target_animation', id: 'move-graph', label: '', layer: 0, startTime: 1, duration: 2, mode: 'graphFollow', targets: [{ targetId: 'dot', graphPlotId: 'plot', targetX: 2, easing: 'linear' }] } as unknown as SceneItem;
     const dot = { kind: 'graphDot', id: 'dot', axesId: 'axes', label: '', layer: 0, startTime: 0, duration: 1, x: 0, y: 0, scale: 1, posSteps: [{ kind: 'absolute' }], dot: { id: 'data-dot', dx: 0, dy: 0, color: '#fff', radius: .1, label: '', labelDir: 'UP', showCoordinates: true, showProjectionGuides: true, attachment: { kind: 'function', graphPlotId: 'plot', x: 2 }, coordinatePrecision: 3 } } as unknown as SceneItem;

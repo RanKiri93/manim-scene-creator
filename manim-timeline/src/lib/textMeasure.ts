@@ -80,6 +80,21 @@ export function textMeasureIssue(line: TextMeasureFields): string | null {
   );
 }
 
+/**
+ * Whether the measure server positively reported that TeX wrapped this line itself, for the
+ * line as it is now: `autoWrapped === true` on a measurement keyed to the current source, with no
+ * measure error and no {@link textMeasureIssue}. Unknown (`null`/absent) evidence is never a
+ * warning. Shared by the inspector and the Copilot checks.
+ */
+export function textMeasureAutoWrapped(
+  line: TextMeasureFields & Partial<Pick<TextLineItem, 'measureError'>>,
+): boolean {
+  const m = line.measure;
+  if (m?.autoWrapped !== true || line.measureError) return false;
+  if (m.measureKey == null || m.measureKey !== textMeasureSourceKey(line)) return false;
+  return textMeasureIssue(line) === null;
+}
+
 /** Whether the line holds any measured data (geometry, preview, boxes or an error). */
 function hasMeasureData(line: TextLineItem): boolean {
   return (

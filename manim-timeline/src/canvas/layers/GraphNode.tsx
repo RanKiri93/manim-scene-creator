@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { clipWindowAlpha } from '@/lib/clipWindows';
 import { laggedMemberProgress, manimSmooth } from '@/lib/axesCreatePlan';
 import { clipPolylineByProgress } from '@/lib/createPlaybackPreview';
@@ -19,7 +19,14 @@ import type { GraphAxesDrawSlot } from '@/lib/graphPreview';
 import {
   buildFunctionSeriesDrawSpec,
   functionSeriesDashArray,
+  functionSeriesIndexAt,
+  functionSeriesIndexLabelAnchor,
+  functionSeriesIndexLabelText,
+  FUNCTION_SERIES_INDEX_LABEL_COLOR,
+  FUNCTION_SERIES_INDEX_LABEL_FONT_SIZE,
+  FUNCTION_SERIES_INDEX_LABEL_INSET,
 } from '@/lib/functionSeriesPreview';
+import { effectiveStart } from '@/lib/time';
 import { buildPointSequenceDrawSpec } from '@/lib/pointSequencePreview';
 import { functionSeriesIsDisabled, pointSequenceIsDisabled } from '@/lib/graphPreview';
 import { useDragSnap } from '@/canvas/hooks/useDragSnap';
@@ -29,10 +36,10 @@ import {
   evalGraphField,
   colorForMagnitude,
   rk4Step2d,
-  manimArrowLengthScene,
 } from '@/canvas/layers/graphFieldPreview';
+import { graphFieldArrowDelta } from '@/lib/graphFieldDisplay';
 import { FIELD_COLORMAP_HEX } from '@/codegen/fieldColormap';
-import { liveValueSlope } from '@/lib/graphLiveValue';
+import { liveValueParameter, liveValueSlope } from '@/lib/graphLiveValue';
 import { curveSourceFunction, fillWithAlpha, riemannPhase, riemannRects } from '@/lib/riemann';
 import { effectiveTrace, graphDotTrail, TRAIL_STROKE_UNITS_PER_WIDTH } from '@/lib/graphDotTrail';
 import { createGraphStreamPoint } from '@/store/factories';
@@ -446,32 +453,13 @@ export default function GraphNode({
         const local = axesOverlayPoint({ point: { x, y }, geometry: axesCoordinateGeom, rasterActive: useAxesRaster, vectorOffset: vectorAxesOffset, xMin, xMax, yMin, yMax, axW, axH });
         const { lx, ly } = { lx: local.x, ly: local.y };
 
-        // Compute arrow delta in axes-local pixels.
-        // - slope mode: `evalGraphField` already returns a vector of target
-        //   data-length `slopeArrowLength`, so just map data->pixels.
-        // - vector mode: mirror Manim's
-        //     length_func(norm) = 0.45 * sigmoid(norm)
-        //   applied to the unit direction in scene units, then
-        //   `fit_to_coordinate_system` multiplies by the axes unit sizes.
-        let dpx: number;
-        let dpy: number;
+        // Arrow delta in scene units (shared with export: `graphFieldArrowDelta`), then pixels.
+        // Pixels per scene unit along each axis = pixels per graph unit / scene units per graph unit.
+        const delta = graphFieldArrowDelta(field, [vx, vy], axes.scaleX, axes.scaleY);
+        if (!delta) continue;
         const mag = Math.hypot(vx, vy);
-        if (fieldMode === 'slope') {
-          dpx = vx * pxPerX;
-          dpy = -vy * pxPerY;
-        } else if (mag > 1e-9) {
-          const Lscene = manimArrowLengthScene(mag);
-          const ux = vx / mag;
-          const uy = vy / mag;
-          dpx = Lscene * ux * pxPerX;
-          dpy = -Lscene * uy * pxPerY;
-        } else {
-          dpx = 0;
-          dpy = 0;
-        }
-
-        const ex = lx + dpx;
-        const ey = ly + dpy;
+        const ex = lx + delta.dx * (pxPerX / axes.scaleX);
+        const ey = ly - delta.dy * (pxPerY / axes.scaleY);
         const color = colorForMagnitude(mag, cmap, cmin, cmax);
         out.push({
           key: `fa-${ki++}`,
@@ -481,7 +469,7 @@ export default function GraphNode({
       }
     }
     return out;
-  }, [field, fieldMode, xMin, xMax, yMin, yMax, axW, axH, axesCoordinateGeom, useAxesRaster, vectorAxesOffset, cmap, cmin, cmax]);
+  }, [field, fieldMode, xMin, xMax, yMin, yMax, axW, axH, axes.scaleX, axes.scaleY, axesCoordinateGeom, useAxesRaster, vectorAxesOffset, cmap, cmin, cmax]);
 
   const streamPreviewLines = useMemo(() => {
     // Full stream lines; the render below reveals them one after another like Create(streams).
@@ -1000,6 +988,33 @@ export default function GraphNode({
             toLocal,
           );
           if (!spec) return null;
+          // One `n = k` label (opt-in), top-right inside the axes domain; same schedule as export.
+          const seriesIndex =
+            it.showIndexLabel === true
+              ? functionSeriesIndexAt(it, currentTime - effectiveStart(it, itemsMap))
+              : null;
+          let indexLabel: ReactNode = null;
+          if (seriesIndex != null) {
+            const scenePx = (pxPerUnitX + pxPerUnitY) / 2;
+            const corner = functionSeriesIndexLabelAnchor(axes);
+            const c = toLocal(corner.x, corner.y);
+            const inset = FUNCTION_SERIES_INDEX_LABEL_INSET * scenePx;
+            const fontPx = Math.max(1, (FUNCTION_SERIES_INDEX_LABEL_FONT_SIZE * scenePx) / 180);
+            const boxW = fontPx * 8;
+            indexLabel = (
+              <Text
+                x={c.lx - inset - boxW}
+                y={c.ly + inset}
+                width={boxW}
+                align="right"
+                text={functionSeriesIndexLabelText(seriesIndex)}
+                fontSize={fontPx}
+                fontStyle="italic"
+                fill={FUNCTION_SERIES_INDEX_LABEL_COLOR}
+                listening={false}
+              />
+            );
+          }
           // Replacement-mode series: `buildFunctionSeriesDrawSpec` only returns
           // the currently-active curve — predecessors are NOT emitted as layers.
           // `visible={layer.opacity > 0}` is a belt-and-suspenders safeguard: any
@@ -1027,6 +1042,7 @@ export default function GraphNode({
                   />
                 ) : null,
               )}
+              {indexLabel}
             </Group>
             </GraphPlaybackWrap>
           );
@@ -1123,6 +1139,7 @@ export default function GraphNode({
               return { x: p.lx, y: p.ly };
             },
             slope: liveValueSlope(it, motion.point.x, itemsMap),
+            parameter: liveValueParameter(motion),
           });
           return (
             <GraphPlaybackWrap key={key} exit={exit} scale={effectScale(slot.id, currentTime, itemsMap)}>

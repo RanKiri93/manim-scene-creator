@@ -63,15 +63,27 @@ export function plotSlopeAt(plot: GraphPlotItem, x: number, domain: [number, num
   }
 }
 
-/** Values a live label template may show. */
-export const LIVE_VALUE_KEYS = ['x', 'y', 'slope'] as const;
+/**
+ * Values a live label template may show. `t` is the curve parameter of a dot on a parametric
+ * curve (`GraphMotionResult.parameter` when `parameterKind === 't'`), never x or scene time.
+ */
+export const LIVE_VALUE_KEYS = ['x', 'y', 'slope', 't'] as const;
 export type LiveValueKey = (typeof LIVE_VALUE_KEYS)[number];
 
 export type LiveValuePart = { kind: 'text'; text: string } | { kind: 'value'; key: LiveValueKey };
 
+/** Values to fill into a template; a missing (null/undefined) value shows as `?`. */
+export interface LiveValues {
+  x: number;
+  y: number;
+  slope: number | null;
+  /** Curve parameter; null/undefined when the dot is not on a parametric curve. */
+  t?: number | null;
+}
+
 /**
- * Split a template such as `"$f(x) = $ {y}"` into fixed text and `{x}` / `{y}` / `{slope}` values.
- * Unknown `{…}` names are reported in `unknown`.
+ * Split a template such as `"$f(x) = $ {y}"` into fixed text and `{x}` / `{y}` / `{slope}` / `{t}`
+ * values. Unknown `{…}` names are reported in `unknown`.
  */
 export function parseLiveValueTemplate(template: string): { parts: LiveValuePart[]; unknown: string[] } {
   const parts: LiveValuePart[] = [];
@@ -97,6 +109,26 @@ export function templateUsesSlope(template: string | undefined): boolean {
   return !!template && parseLiveValueTemplate(template).parts.some((p) => p.kind === 'value' && p.key === 'slope');
 }
 
+/** True when the template shows `{t}` (the dot then needs a parametric curve). */
+export function templateUsesParameter(template: string | undefined): boolean {
+  return !!template && parseLiveValueTemplate(template).parts.some((p) => p.kind === 'value' && p.key === 't');
+}
+
+/**
+ * The `{t}` value of a dot from its resolved motion: the parameter only when it is a curve
+ * parameter (`parameterKind === 't'`) of a successful resolution, else null (shown as `?`).
+ */
+export function liveValueParameter(motion: {
+  parameter?: number | null;
+  parameterKind?: string | null;
+  error?: string | null;
+}): number | null {
+  if (motion.error) return null;
+  if (motion.parameterKind !== 't') return null;
+  const t = motion.parameter;
+  return typeof t === 'number' && Number.isFinite(t) ? t : null;
+}
+
 /**
  * Fixed text as the export typesets it: as written when it has `$` or Hebrew, otherwise as math
  * (so `f(x) =` comes out like a formula). Empty pieces are dropped.
@@ -119,7 +151,7 @@ export function formatLiveNumber(value: number, precision: number): string {
 /** Preview text for a template: values formatted, `$` and `\text{…}` dropped from fixed text. */
 export function formatLiveValueText(
   template: string,
-  values: { x: number; y: number; slope: number | null },
+  values: LiveValues,
   precision: number,
 ): string {
   return parseLiveValueTemplate(template)

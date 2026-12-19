@@ -308,6 +308,11 @@ export interface MeasureResult {
   /** Nested boxes for math segments only (UI / preview); from measure server `math_child_boxes`. */
   mathChildMeasures: MathChildLocalBox[] | null;
   /**
+   * Derived evidence from `/measure` `auto_wrapped` (v49): true = TeX broke the line into more rows
+   * than the typed breaks; false = exactly the typed rows; null/absent = unknown (no warning).
+   */
+  autoWrapped?: boolean | null;
+  /**
    * `textMeasureSourceKey` of the line as it was when this result was requested (client-side
    * provenance; never sent to the server). Null or absent = unknown (results from before v48),
    * which is not by itself treated as stale.
@@ -929,6 +934,8 @@ export interface GraphDot {
    * Text of the live label instead of "(x, y)", e.g. `"f(x) = {y}"` or `"\text{slope} = {slope}"`.
    * `{x}`, `{y}` and `{slope}` (dy/dx of the plot the dot is on) are filled in every frame; the
    * rest is fixed text, typeset as math unless it has `$` or Hebrew. Unset = "(x, y)".
+   * `{t}` is the curve parameter of a dot on a parametric curve (the actual, eased t of its
+   * motion, not scene time); it shows `?` when the dot has no parameter.
    */
   valueTemplate?: string;
   /** Trail left behind as the dot moves (Manim `TracedPath`). Unset = no trail. */
@@ -993,6 +1000,9 @@ export interface AxisPreviewBounds {
   coordBottom?: number;
 }
 
+/** Which axes of an `AxesItem` are drawn: both, or a single rail (x-only / y-only). */
+export type AxisVisibility = 'both' | 'x' | 'y';
+
 /** Coordinate axes only; plots/dots/fields are separate items referencing `id` via `axesId`. */
 export interface AxesItem extends SceneItemBase {
   kind: 'axes';
@@ -1001,7 +1011,21 @@ export interface AxesItem extends SceneItemBase {
   xLabel: string;
   yLabel: string;
   includeNumbers: boolean;
+  /** Tips on both axes; each axis's `xTip` / `yTip` overrides it when set. */
   includeTip: boolean;
+  /**
+   * Which axis is drawn (v49; absent = `both`). A hidden axis keeps its range and coordinate
+   * basis but draws no shaft, ticks, tip, numbers or label; its settings stay as they are.
+   */
+  axisVisibility?: AxisVisibility;
+  /** Ticks on the x axis (v49; absent = on). Numbers stay at their places without ticks. */
+  xTicks?: boolean;
+  /** Ticks on the y axis (v49; absent = on). */
+  yTicks?: boolean;
+  /** Tip on the x axis; absent = `includeTip`. */
+  xTip?: boolean;
+  /** Tip on the y axis; absent = `includeTip`. */
+  yTip?: boolean;
   /**
    * Manim scene units per graph unit along x / y (horizontal length = `(xMax-xMin)*scaleX`, etc.).
    * Legacy `scale` on `SceneItemBase` is kept in sync for compatibility (geometric mean of scaleX/Y).
@@ -1246,6 +1270,8 @@ export interface GraphFunctionSeriesItem extends SceneItemBase {
   perNErrors?: Record<string, string>;
   /** Top-level validation error (e.g. nMin >= nMax, syntax, range too large). */
   topLevelError?: string | null;
+  /** Show the current index as one `n = k` label at the top right of the axes (v49; default false). */
+  showIndexLabel?: boolean;
 }
 
 // ── Point sequence (indexed points (x(n), y(n)) on axes) ──
@@ -1461,6 +1487,12 @@ export interface GraphFieldItem extends SceneItemBase {
    * and preview agree. Defaults via factory/migration to {@link DEFAULT_FIELD_ARROW_STROKE_WIDTH}.
    */
   arrowStrokeWidth: number;
+  /**
+   * Vector mode only (v49; default false): draw every arrow with one length per axes, showing
+   * direction only (`graphFieldArrowLength`). Colour still follows the true magnitude and
+   * streamlines still follow the true field.
+   */
+  directionOnly?: boolean;
   streamPoints: GraphStreamPoint[];
   streamPlacementActive?: boolean;
   streamDt: number;

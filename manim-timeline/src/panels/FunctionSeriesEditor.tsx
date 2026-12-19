@@ -235,6 +235,19 @@ export default function FunctionSeriesEditor({
           curve is ReplacementTransform&apos;d from the previous one, which
           hides it automatically at end of transform.
         </p>
+        <label className="flex items-center gap-2 text-ctl text-chalk-dim cursor-pointer">
+          <input
+            type="checkbox"
+            checked={item.showIndexLabel === true}
+            onChange={(e) => set({ showIndexLabel: e.target.checked })}
+            className="rounded-ctl border-rule"
+          />
+          Show index
+        </label>
+        <p className="text-meta text-chalk-faint leading-snug pl-5">
+          Shows “n = k” for the latest curve, inside the top-right corner of the axes. It changes
+          when each curve starts and does not change any timing.
+        </p>
       </div>
 
       <div className="rounded-ctl border border-rule bg-ink/40 px-2 py-2 space-y-2">

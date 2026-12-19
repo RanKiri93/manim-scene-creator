@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemId, SceneItem } from '@/types/scene';
 import { createAxes, defaultSceneDefaults } from '@/store/factories';
-import { axesPreviewVisualKey } from '@/lib/axesPreviewRequest';
+import { AXES_PREVIEW_METADATA_VERSION, axesPreviewVisualKey } from '@/lib/axesPreviewRequest';
 import { axesRasterGeometry, axesRasterGraphToLocal, axesVectorOverlayOffset, axesOverlayPoint } from './axesRasterPreview';
 
 function freshRasterAxes() {
@@ -15,7 +15,7 @@ function freshRasterAxes() {
     bottom: -1,
     offsetInkX: 0,
     offsetInkY: 0,
-    metadataVersion: 1,
+    metadataVersion: AXES_PREVIEW_METADATA_VERSION,
     originX: 0.2,
     originY: -0.1,
     xUnitX: 1,
@@ -67,6 +67,19 @@ describe('axes raster preview', () => {
   it('falls back to vectors for cached bounds without versioned graph anchors', () => {
     const axes = freshRasterAxes();
     delete axes.axisPreviewBounds!.metadataVersion;
+    expect(axesRasterGeometry({ axes, time: 99, itemsMap: mapOf(axes), pxPerUnitX: 50, pxPerUnitY: 50 })).toBeNull();
+  });
+
+  it('falls back to vectors for a picture cached under metadata version 1', () => {
+    // As saved before the bump: v1 bounds and a v1-prefixed hash.
+    const axes = freshRasterAxes();
+    axes.axisPreviewBounds!.metadataVersion = 1;
+    axes.axisPreviewHash = `1:${axesPreviewVisualKey(axes).replace(/^\d+:/, '')}`;
+    expect(axesRasterGeometry({ axes, time: 99, itemsMap: mapOf(axes), pxPerUnitX: 50, pxPerUnitY: 50 })).toBeNull();
+    // The hash no longer matches the current key, so the sync hook asks the server again.
+    expect(axes.axisPreviewHash).not.toBe(axesPreviewVisualKey(axes));
+    // Even a v1 picture whose hash somehow matched is rejected by its version.
+    axes.axisPreviewHash = axesPreviewVisualKey(axes);
     expect(axesRasterGeometry({ axes, time: 99, itemsMap: mapOf(axes), pxPerUnitX: 50, pxPerUnitY: 50 })).toBeNull();
   });
 

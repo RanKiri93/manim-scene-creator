@@ -95,6 +95,12 @@ export function replaceSpans(text: string, spans: readonly TextSpan[], replaceme
   return { text: out, spans: placed };
 }
 
+/**
+ * Live-value placeholders of a dot template (`{x}`, `{ y }`, `{slope}`, `{t}`), as
+ * `parseLiveValueTemplate` reads them: spaces inside the braces allowed, not a TeX argument.
+ */
+const LIVE_PLACEHOLDER = /(?<![A-Za-z\\}^_])\{\s*(?:x|y|slope|t)\s*\}/g;
+
 function matrixFields(prefix: string, label: string, entries: readonly (readonly string[])[]): TextField[] {
   return entries.flatMap((row, r) =>
     row.map((value, c) => ({ key: `${prefix}:${r},${c}`, label: `${label}, row ${r + 1}, column ${c + 1}`, value, isMath: true })),
@@ -130,7 +136,7 @@ export function itemTextFields(item: SceneItem): TextField[] {
       break;
     case 'graphDot':
       add('dotLabel', 'Dot label', item.dot.label);
-      add('valueTemplate', 'Live value of a dot', item.dot.valueTemplate, { fixed: /\{(?:x|y|slope)\}/g });
+      add('valueTemplate', 'Live value of a dot', item.dot.valueTemplate, { fixed: LIVE_PLACEHOLDER });
       break;
     case 'surroundingRect':
       add('labelText', 'Label of a rectangle', item.labelText);
