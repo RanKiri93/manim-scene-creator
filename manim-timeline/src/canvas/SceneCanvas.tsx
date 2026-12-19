@@ -34,6 +34,8 @@ import { measureLine } from '@/services/measureClient';
 import { cameraPoseAtTime } from '@/lib/camera';
 import { isPinnedToScreen, screenPinCanvasGroup, screenPinMapping } from '@/lib/screenPins';
 import { isLockedOnStage } from '@/lib/stageLock';
+import { idsInsideRect, isMarqueeDrag, isMarqueeSelectable, rectFromDrag, type PxRect } from '@/lib/marqueeSelect';
+import { addToSelection } from '@/store/addToSelection';
 import { cameraCropRect, captureStageRect, withProposalsAsFinal } from './agentSnapshot';
 import { useResolvedPositions } from './hooks/useResolvedPosition';
 import { FRAME_W, FRAME_H } from '@/lib/constants';
@@ -242,6 +244,9 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
     startOffset: { x: number; y: number };
   } | null>(null);
   const didPanRef = useRef(false);
+  /** Shift+drag on the empty stage: a selection box, in stage pixels. */
+  const [marquee, setMarquee] = useState<{ start: { x: number; y: number }; current: { x: number; y: number } } | null>(null);
+  const didMarqueeRef = useRef(false);
 
   const liveTime = useSceneStore((s) => s.currentTime);
   // Copilot snapshot: draw one other time for a single render, captured before the browser
@@ -749,6 +754,26 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
     !isPlaying && realFrame.status !== 'ready' && !stageGesture && !regionCapture && !fitPreview && !shapeDraw &&
     !targetAnimationPathCapture && !polylinePointCaptureId;
 
+  /** Ends a selection box: adds the objects drawn fully inside it, as the stage shows them now. */
+  const finishMarquee = useCallback(() => {
+    const m = marquee;
+    setMarquee(null);
+    const stage = stageRef.current;
+    if (!m || !stage || !isMarqueeDrag(m.start, m.current)) return;
+    didMarqueeRef.current = true;
+    const byNodeId = new Map<string, ItemId>();
+    for (const item of committedItems.values()) {
+      if (isMarqueeSelectable(item) && !deletedPreviewIds.has(item.id)) byNodeId.set(canvasItemNodeId(item.id), item.id);
+    }
+    const candidates: { id: ItemId; rect: PxRect }[] = [];
+    for (const node of stage.find((n: Konva.Node) => byNodeId.has(n.id()))) {
+      if (!node.isVisible()) continue;
+      const r = node.getClientRect();
+      candidates.push({ id: byNodeId.get(node.id())!, rect: { left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height } });
+    }
+    addToSelection(idsInsideRect(candidates, rectFromDrag(m.start, m.current)));
+  }, [marquee, committedItems, deletedPreviewIds]);
+
   const measureSelectionAnchor = useCallback(() => {
     const stage = stageRef.current;
     const container = containerRef.current;
@@ -937,7 +962,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
       <div
         ref={containerRef}
         className="relative w-full h-full flex-1 min-h-0 rounded-pop overflow-hidden border border-rule bg-stage flex items-center justify-center"
-        style={{ cursor: regionCapture || shapeDraw ? 'crosshair' : !isPlaying && !boardView ? 'grab' : 'default' }}
+        style={{ cursor: regionCapture || shapeDraw || marquee ? 'crosshair' : !isPlaying && !boardView ? 'grab' : 'default' }}
       >
         <Stage
           ref={stageRef}
@@ -950,14 +975,20 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
           onMouseDown={(e) => {
             const stage = e.target.getStage();
             const pos = stage?.getPointerPosition();
+            didMarqueeRef.current = false;
             if (regionCapture && stage && pos) {
               if (e.target !== stage) return;
               setRegionCapture((current) => current ? { ...current, start: pos, current: pos } : null);
               return;
             }
-            if (isPlaying || boardView) return;
+            if (isPlaying) return;
             if (targetAnimationPathCapture || polylinePointCaptureId) return;
             if (!stage || e.target !== stage || !pos) return;
+            if (e.evt.shiftKey && !shapeDraw) {
+              setMarquee({ start: pos, current: pos });
+              return;
+            }
+            if (boardView) return;
             panRef.current = {
               active: true,
               startX: pos.x,
@@ -970,6 +1001,11 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
             if (regionCapture?.start) {
               const pos = e.target.getStage()?.getPointerPosition();
               if (pos) setRegionCapture((current) => current ? { ...current, current: pos } : null);
+              return;
+            }
+            if (marquee) {
+              const pos = e.target.getStage()?.getPointerPosition();
+              if (pos) setMarquee((current) => current ? { ...current, current: pos } : null);
               return;
             }
             const p = panRef.current;
@@ -1023,6 +1059,7 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
               setCameraAuthoringError(null);
               return;
             }
+            if (marquee) finishMarquee();
             if (panRef.current) panRef.current.active = false;
           }}
           onMouseLeave={() => {
@@ -1030,6 +1067,8 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
               setRegionCapture(null);
               setCameraAuthoringError('Camera region cancelled after pointer loss.');
             }
+            // Leaving the stage ends the box where the pointer left it.
+            if (marquee) finishMarquee();
             if (panRef.current) panRef.current.active = false;
           }}
           onWheel={(e) => {
@@ -1112,6 +1151,10 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
             }
             if (didPanRef.current) {
               didPanRef.current = false;
+              return;
+            }
+            if (didMarqueeRef.current) {
+              didMarqueeRef.current = false;
               return;
             }
             if (e.target === e.target.getStage()) clearSelection();
@@ -1572,6 +1615,23 @@ export default function SceneCanvas({ onFrameRectChange }: SceneCanvasProps) {
               onDone={finishShapeDraw}
             />
           )}
+          {marquee && isMarqueeDrag(marquee.start, marquee.current) ? (() => {
+            const r = rectFromDrag(marquee.start, marquee.current);
+            return (
+              <Layer listening={false}>
+                <Rect
+                  x={r.left}
+                  y={r.top}
+                  width={r.right - r.left}
+                  height={r.bottom - r.top}
+                  fill={CANVAS_CHROME.regionFill}
+                  stroke={CANVAS_CHROME.selection}
+                  strokeWidth={1}
+                  dash={[4, 3]}
+                />
+              </Layer>
+            );
+          })() : null}
         </Stage>
         {shapeDraw ? (
           <div className="absolute top-2 left-1/2 z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-2 rounded-ctl bg-panel/95 py-0.5 pr-0.5 pl-2 text-ctl text-chalk shadow-lg ring-1 ring-highlight/45 ring-inset">

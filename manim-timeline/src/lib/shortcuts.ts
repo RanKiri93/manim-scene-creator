@@ -35,6 +35,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     items: [
       { keys: [['Click']], does: 'Select an object' },
       { keys: [['Shift', 'Click'], ['Ctrl', 'Click']], does: 'Add to the selection', when: 'Also on the timeline and in the item list' },
+      { keys: [['Shift', 'Drag']], does: 'Select every object inside a box', when: 'From an empty spot on the stage; a plain drag there moves the view' },
       { keys: [['Ctrl', 'C'], ['Ctrl', 'X'], ['Ctrl', 'V']], does: 'Copy, cut and paste objects and their animations', when: 'Also into another scene tab' },
       { keys: [['Arrow keys']], does: 'Move the selected objects a little', when: 'After a click on the stage' },
       { keys: [['Shift', 'Arrow keys']], does: 'Move the selected objects further' },
