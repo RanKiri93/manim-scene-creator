@@ -55,7 +55,7 @@ export const GRAPH_DOT_SCHEMA = {
     valueTemplate: {
       type: 'string',
       description:
-        'With showCoordinates: text of the live label instead of "(x, y)". {x}, {y} and {slope} (dy/dx of the plot the dot is on) are filled in every frame; the rest is fixed text, typeset as math unless it has $ or Hebrew. Examples: "f(x) = {y}", "\\text{slope} = {slope}", "({x}, {y})".',
+        'With showCoordinates: text of the live label instead of "(x, y)". {x}, {y}, {slope} (dy/dx of the function plot the dot is on) and {t} are filled in every frame; the rest is fixed text, typeset as math unless it has $ or Hebrew. {t} is the curve parameter of a dot attached to a parametric curve (kind "parametric"), not the scene time and not x; it is an error on any other dot. Examples: "f(x) = {y}", "\\text{slope} = {slope}", "({x}, {y})", "t = {t}".',
     },
   },
 } as const;
@@ -217,6 +217,11 @@ export const GRAPH_FIELD_PROPERTIES = {
     description:
       'For kind="graphField" with fieldMode="vector": NumPy expression for the y-component Q(x, y). Example: "x" or "np.sin(x) - y". Use "**" for power.',
   },
+  directionOnly: {
+    type: 'boolean',
+    description:
+      'For kind="graphField" with fieldMode="vector": true draws every arrow the same length, showing only the direction (colour still follows the true length; stream lines are unchanged). Default false. No effect in slope or none mode.',
+  },
   fieldGridStep: {
     type: 'number',
     description:
@@ -265,6 +270,32 @@ export const GRAPH_FIELD_PROPERTIES = {
     type: 'number',
     description:
       'For kind="graphField": total virtual time (seconds) integrated per streamline. Default 3.',
+  },
+} as const;
+
+/**
+ * Display options of axes (one-axis rails, ticks and tips per axis) and the function-series
+ * index label. Flat scalars, shared by all four action paths.
+ */
+export const GRAPH_DISPLAY_PROPERTIES = {
+  axisVisibility: {
+    type: 'string',
+    enum: ['both', 'x', 'y'],
+    description:
+      'For kind="axes": which axes are drawn. "both" (default); "x" draws only the x axis (a horizontal rail, e.g. a time line), "y" only the y axis. The hidden axis keeps its range, so set both xRange and yRange as usual; its ticks, tip, numbers and label are not drawn.',
+  },
+  xTicks: { type: 'boolean', description: 'For kind="axes": tick marks on the x axis (default true). Numbers can stay on with ticks off.' },
+  yTicks: { type: 'boolean', description: 'For kind="axes": tick marks on the y axis (default true).' },
+  xTip: {
+    type: 'boolean',
+    description:
+      'For kind="axes": arrow tip on the x axis only. Omit to follow includeTip (default). An UPDATE that changes includeTip clears xTip and yTip unless it sets them too.',
+  },
+  yTip: { type: 'boolean', description: 'For kind="axes": arrow tip on the y axis only. Omit to follow includeTip (default).' },
+  showIndexLabel: {
+    type: 'boolean',
+    description:
+      'For kind="graphFunctionSeries": one "n = k" label inside the top-right corner of the axes showing the latest index whose curve has begun, held through waits (default false). Changing it does not change timing or per-n styles.',
   },
 } as const;
 

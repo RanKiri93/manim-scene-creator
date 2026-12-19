@@ -8,7 +8,8 @@ import { resolveGraphDotPosition } from '@/lib/graphMotion';
 import { getItemBBox, resolvePosition } from '@/lib/resolvePosition';
 import { axesGraphToWorld, isAngleMark, isConnectorShape, resolveAngleMark, resolveConnectorEndpoints } from '@/lib/shapeAnchors';
 import { buildGraphAnnotationLayout } from '@/lib/graphAnnotationLayout';
-import { liveValueSlope } from '@/lib/graphLiveValue';
+import { liveValueParameter, liveValueSlope } from '@/lib/graphLiveValue';
+import { functionSeriesIndexAt } from '@/lib/functionSeriesPreview';
 import { graphDotTrail } from '@/lib/graphDotTrail';
 import { riemannPhase } from '@/lib/riemann';
 import { effectiveEnd, effectiveStart } from '@/lib/time';
@@ -279,6 +280,11 @@ function itemFacts(
     }
     if (item.kind === 'graphFunctionSeries' && schedule) {
       row.showing = row.onScreen ? seriesShowing(item, schedule, time) : [];
+      // The "n = k" label, from the same per-n schedule as the canvas and export.
+      if (item.showIndexLabel === true && row.onScreen) {
+        const n = functionSeriesIndexAt(item, time - start);
+        if (n != null) row.index = n;
+      }
       return row;
     }
     if (item.kind === 'graphDot') {
@@ -303,6 +309,7 @@ function itemFacts(
           radiusPx: 1,
           pxPerUnit: 1,
           slope: liveValueSlope(item, motion.point.x, scene),
+          parameter: liveValueParameter(motion),
         }).coordinateText;
       }
       return row;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAxes, defaultSceneDefaults } from '@/store/factories';
-import type { FrameDef, GraphAreaItem, ItemId, SceneItem } from '@/types/scene';
+import type { FrameDef, GraphAreaItem, GraphFieldItem, ItemId, SceneItem } from '@/types/scene';
 import { AGENT_CHAT_RESPONSE_JSON_SCHEMA } from '../types';
 import { GEMINI_RESPONSE_SCHEMA } from '../providers/gemini';
 import { buildSystemPrompt } from '../systemPrompt';
@@ -109,6 +109,40 @@ describe('Vector and slope fields (R13)', () => {
     expect(errorsOf(s, [slopeField({ streamPoints: [{ x: 5, y: 0 }] })])).toMatch(/streamPoints\[0\] \(5, 0\) is outside the axes/);
   });
 
+  it('turns equal-length arrows on and off without touching the mode, expressions, colours or stream lines', async () => {
+    const s = session();
+    const vector = {
+      action: 'CREATE',
+      item: {
+        id: 'v1', kind: 'graphField', axesId: 'ax1', label: 'flow', startTime: 0, duration: 2, fieldMode: 'vector',
+        jsExprP: '-y', pyExprP: '-y', jsExprQ: 'x', pyExprQ: 'x', colorSchemeMin: 0.5, colorSchemeMax: 4, streamPoints: [{ id: 'seed', x: 1, y: 0 }],
+      },
+    };
+    expect(s.propose([vector, slopeField()])).toMatchObject({ ok: true });
+    const before = structuredClone(s.scene().get('v1')) as GraphFieldItem;
+    expect(before.directionOnly).toBe(false);
+    expect((s.scene().get('f1') as GraphFieldItem).directionOnly).toBe(false);
+    const factsBefore = (await tool(s, 'inspect_scene', { itemIds: ['v1'] })).json.items[0].field;
+    expect(factsBefore).not.toHaveProperty('directionOnly');
+
+    expect(s.propose([{ action: 'UPDATE', itemId: 'v1', updates: { directionOnly: true } }])).toMatchObject({ ok: true });
+    const on = s.scene().get('v1') as GraphFieldItem;
+    expect(on).toEqual({ ...before, directionOnly: true });
+    const factsOn = (await tool(s, 'inspect_scene', { itemIds: ['v1'] })).json.items[0].field;
+    expect(factsOn).toEqual({ ...factsBefore, directionOnly: true });
+    expect((await tool(s, 'check_export')).json).toMatchObject({ ok: true });
+
+    expect(s.propose([{ action: 'UPDATE', itemId: 'v1', updates: { directionOnly: false } }])).toMatchObject({ ok: true });
+    expect(s.scene().get('v1')).toEqual(before);
+
+    // Inert on a slope field: stored, but the field still draws slope ticks of slopeArrowLength.
+    expect(s.propose([{ action: 'UPDATE', itemId: 'f1', updates: { directionOnly: true } }])).toMatchObject({ ok: true });
+    const slope = s.scene().get('f1') as GraphFieldItem;
+    expect(slope).toMatchObject({ fieldMode: 'slope', slopeArrowLength: 0.5, jsExprSlope: 'x - y', directionOnly: true });
+    expect((await tool(s, 'inspect_scene', { itemIds: ['f1'] })).json.items[0].field).not.toHaveProperty('directionOnly');
+    expect(errorsOf(s, [{ action: 'UPDATE', itemId: 'v1', updates: { directionOnly: 'yes' } }])).toMatch(/updates\.directionOnly must be true or false/);
+  });
+
   it('finds stray names but not functions or constants after a dot', () => {
     expect(strayNames('Math.sin(x) * Math.PI + np.exp(y) + 1e-3', ['x', 'y'])).toEqual([]);
     expect(strayNames('a*x + sin(y)', ['x', 'y'])).toEqual(['a', 'sin']);
@@ -124,6 +158,7 @@ describe('schemas and prompt', () => {
       expect(schema).toHaveProperty('area.properties.curve.properties.plotId');
       expect(schema).toHaveProperty('fieldMode');
       expect(schema).toHaveProperty('streamPoints');
+      expect(schema).toHaveProperty('directionOnly.type', 'boolean');
     }
     expect(gemini.item.properties.kind.enum).toEqual(expect.arrayContaining(['graphArea', 'graphField']));
   });
@@ -135,6 +170,7 @@ describe('schemas and prompt', () => {
       expect(prompt).toContain('R12. Shaded area labelled as an integral');
       expect(prompt).toContain('R13. Slope or vector field with a solution');
       expect(prompt).toContain('"$\\int_{1}^{3} f(x)\\,dx$"');
+      expect(prompt).toContain('"Only the direction" / "equal arrows" → directionOnly: true');
       expect(prompt).not.toContain('not agent-created');
     }
   });

@@ -311,6 +311,12 @@ export function normalizeFieldFields(
     if (COLORMAPS.includes(raw.fieldColormap as GraphFieldColormap)) out.fieldColormap = raw.fieldColormap as GraphFieldColormap;
     else errors.push(`${path}.fieldColormap must be one of ${COLORMAPS.join(', ')}.`);
   }
+  // Equal-length arrows: a display flag only (it never switches the mode or touches P / Q).
+  if ('directionOnly' in raw) {
+    if (typeof raw.directionOnly === 'boolean') out.directionOnly = raw.directionOnly;
+    else if (raw.directionOnly === null) out.directionOnly = false;
+    else errors.push(`${path}.directionOnly must be true or false.`);
+  }
   if ('colorSchemeMin' in raw) out.colorSchemeMin = num(raw.colorSchemeMin, 0);
   if ('colorSchemeMax' in raw) out.colorSchemeMax = num(raw.colorSchemeMax, 2);
   if ('streamPoints' in raw) out.streamPoints = streamPoints(raw.streamPoints, `${path}.streamPoints`, errors);
@@ -360,6 +366,7 @@ function fieldDefaults() {
     streamPlacementActive: false,
     streamDt: 0.05,
     streamVirtualTime: 3,
+    directionOnly: false,
   };
 }
 
@@ -531,6 +538,8 @@ export function areaFacts(item: GraphAreaItem, scene: Map<ItemId, SceneItem>): R
  */
 export function fieldFacts(item: GraphFieldItem, axes: AxesItem | undefined): Record<string, unknown> {
   const facts: Record<string, unknown> = { fieldMode: item.fieldMode, gridStep: item.fieldGridStep };
+  // Only a vector field draws equal-length arrows; the flag is inert elsewhere.
+  if (item.fieldMode === 'vector' && item.directionOnly === true) facts.directionOnly = true;
   if (!axes) return facts;
   const step = Math.max(0.05, item.fieldGridStep);
   facts.arrows =

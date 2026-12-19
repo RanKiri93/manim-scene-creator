@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAxes, createSegmentStyle, createTextLine, defaultSceneDefaults } from '@/store/factories';
 import { parseSegments } from '@/lib/textSegments';
 import { textMeasureSourceKey } from '@/lib/textMeasure';
-import type { FrameDef, ItemId, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
+import type { FrameDef, GraphFunctionSeriesItem, ItemId, MeasureResult, SceneItem, TextLineItem } from '@/types/scene';
 import { validateAgentResponse } from '../validate';
 import { RECIPES_SECTION } from '../recipes';
 import { buildSystemPrompt } from '../systemPrompt';
@@ -142,6 +142,58 @@ describe('Convergence story (R8)', () => {
       { n: 4, from: 6, to: 7 },
     ]);
     expect(fs.at.map((row: { showing: unknown }) => row.showing)).toEqual([['0 (drawing)'], ['3→4 (morphing)'], [4]]);
+  });
+
+  it('reports the index label: switches when n begins, holds through per-n waits and morphs, gone off screen', async () => {
+    const s = session();
+    const powers = (id: string, extra: Record<string, unknown>) => ({
+      action: 'CREATE',
+      item: { id, kind: 'graphFunctionSeries', axesId: 'ax1', label: id, jsExpr: 'x**n', pyExpr: 'x**n', nMin: 1, nMax: 3, displayMode: 'individual', defaults: { animDuration: 1, waitAfter: 0.5 }, ...extra },
+    });
+    expect(s.propose([
+      powers('fs1', { startTime: 1, mode: 'replacement', perN: { '2': { color: '#ff6b6b', waitAfter: 2 } } }),
+      powers('fs2', { startTime: 0, mode: 'accumulation', visibleAtSceneStart: true }),
+      { action: 'CREATE', item: { id: 'out', kind: 'exit_animation', label: 'out', startTime: 10, duration: 0.5, targets: [{ targetId: 'fs1', animStyle: 'fade_out' }] } },
+    ])).toMatchObject({ ok: true });
+    const before = structuredClone(s.scene().get('fs1')) as GraphFunctionSeriesItem;
+    expect(before.showIndexLabel).toBe(false);
+    const times = [0.5, 2.4, 2.5, 3, 5.4, 5.5, 9, 11]; // inspect samples at most 8 times
+    const plain = await inspect(s, { itemIds: ['fs1'], times });
+    expect(plain.items[0].at.some((r: object) => 'index' in r)).toBe(false);
+
+    // Toggling the label changes nothing else: per-n styles, defaults, schedule and duration stay.
+    expect(s.propose([
+      { action: 'UPDATE', itemId: 'fs1', updates: { showIndexLabel: true } },
+      { action: 'UPDATE', itemId: 'fs2', updates: { showIndexLabel: true } },
+    ])).toMatchObject({ ok: true });
+    expect(s.scene().get('fs1')).toEqual({ ...before, showIndexLabel: true });
+
+    const facts = await inspect(s, { itemIds: ['fs1', 'fs2'], times });
+    const fs1 = facts.items.find((it: { id: string }) => it.id === 'fs1');
+    expect(fs1.curves).toEqual([
+      { n: 1, from: 1, to: 2 },
+      { n: 2, from: 2.5, to: 3.5 },
+      { n: 3, from: 5.5, to: 6.5 },
+    ]);
+    expect(fs1.curves).toEqual(plain.items[0].curves);
+    const rows = fs1.at as { t: number; onScreen: boolean; showing: unknown[]; index?: number }[];
+    expect(rows.map((r) => [r.t, r.index ?? null])).toEqual([
+      [0.5, null], // before the series starts
+      [2.4, 1], // in the wait after n = 1
+      [2.5, 2], // n = 2 begins: the morph's destination
+      [3, 2], // during the 1→2 morph
+      [5.4, 2], // end of n = 2's own 2 s wait
+      [5.5, 3],
+      [9, 3], // held after the final curve
+      [11, null], // after the exit
+    ]);
+    expect(rows[3]!.showing).toEqual(['1→2 (morphing)']);
+    expect(rows[7]!.onScreen).toBe(false);
+    // A static accumulation series shows its last index from the start.
+    const fs2 = facts.items.find((it: { id: string }) => it.id === 'fs2');
+    expect((fs2.at as { index?: number }[]).map((r) => r.index)).toEqual(times.map(() => 3));
+    const exp = await runLoopTool({ id: 'e', name: 'check_export', input: {} }, s, {});
+    expect(JSON.parse(exp.result.text)).toMatchObject({ ok: true });
   });
 });
 
@@ -547,6 +599,12 @@ describe('prompt', () => {
         'refSegmentIndex = that row\'s "=" and selfSegmentIndex = this row\'s "="',
         'never refer to a row that starts later',
         'Never put a comma right after a digit in Hebrew text',
+        // v49 graph options: one-axis clock rails, a curve's own t, the index label is not the row cue.
+        'The rail is an axes with axisVisibility "x"',
+        'its own label "t = {t}" can replace the separate clock; keep explicit rails (and their synchronized rows) when the user asks for them',
+        'Direction-only field arrows get one equal length (directionOnly: true, R13)',
+        'one of them may carry showIndexLabel',
+        "the index label switches when n's curve STARTS, so it is not the cue for that row",
       ]) {
         expect(text).toContain(phrase);
       }
@@ -613,6 +671,8 @@ describe('prompt', () => {
         expect(prompt).toContain(heading);
       }
       expect(prompt).toContain('"הפיתוח \\en{$x^2 +{}$$2x$${}+ 1$}"');
+      expect(prompt).toContain('To show which n is on screen, set showIndexLabel: true');
+      expect(prompt).toContain('inspect_scene rows report index (the n shown then)');
     }
     expect(single).toContain('Two-step rule for CREATE');
     expect(loop).not.toContain('Two-step rule for CREATE');

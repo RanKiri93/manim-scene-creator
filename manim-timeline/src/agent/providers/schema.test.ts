@@ -105,6 +105,48 @@ describe('graph motion provider schema parity', () => {
     expect(geminiItem.perN.description).toContain('lineStyle');
     expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/"(oneOf|anyOf|const|additionalProperties|\$schema)"/);
   });
+
+  it('declares the v49 graph options identically on all four paths, with {t} and no editor-only evidence', () => {
+    const actionItems = AGENT_CHAT_RESPONSE_JSON_SCHEMA.properties.actions.items as unknown as { anyOf: { properties: Record<string, { properties?: Record<string, unknown> }> }[] };
+    const gemini = GEMINI_RESPONSE_SCHEMA.properties.actions.items.properties;
+    const schemas = [
+      actionItems.anyOf[0]!.properties.item!.properties!,
+      actionItems.anyOf[1]!.properties.updates!.properties!,
+      gemini.item.properties as Record<string, unknown>,
+      gemini.updates.properties as Record<string, unknown>,
+    ];
+    const expected: Record<string, { type: string; enum?: string[]; kind: string }> = {
+      axisVisibility: { type: 'string', enum: ['both', 'x', 'y'], kind: 'kind="axes"' },
+      xTicks: { type: 'boolean', kind: 'kind="axes"' },
+      yTicks: { type: 'boolean', kind: 'kind="axes"' },
+      xTip: { type: 'boolean', kind: 'kind="axes"' },
+      yTip: { type: 'boolean', kind: 'kind="axes"' },
+      directionOnly: { type: 'boolean', kind: 'kind="graphField" with fieldMode="vector"' },
+      showIndexLabel: { type: 'boolean', kind: 'kind="graphFunctionSeries"' },
+    };
+    for (const [field, want] of Object.entries(expected)) {
+      const decls = schemas.map((s) => s[field] as { type: string; enum?: string[]; description: string });
+      for (const decl of decls) expect(decl).toEqual(decls[0]);
+      expect(decls[0]!.type).toBe(want.type);
+      if (want.enum) expect(decls[0]!.enum).toEqual(want.enum);
+      expect(decls[0]!.description).toContain(want.kind);
+    }
+    expect((schemas[0]!.axisVisibility as { description: string }).description).toContain('"both" (default)');
+    expect((schemas[0]!.xTip as { description: string }).description).toContain('Omit to follow includeTip (default)');
+    expect((schemas[0]!.directionOnly as { description: string }).description).toContain('Default false');
+    expect((schemas[0]!.showIndexLabel as { description: string }).description).toContain('(default false)');
+    for (const schema of schemas) {
+      const template = (schema as { dot: { properties: { valueTemplate: { description: string } } } }).dot.properties.valueTemplate.description;
+      expect(template).toContain('{t} is the curve parameter of a dot attached to a parametric curve (kind "parametric"), not the scene time and not x');
+      expect(template).toContain('"t = {t}"');
+      // Measurement settings, consent, caches and wrap evidence stay editor-only.
+      for (const hidden of ['measureConfig', 'includePreview', 'autoWrapped', 'measure', 'measureKey', 'previewDataUrl', 'axisPreviewDataUrl']) {
+        expect(schema).not.toHaveProperty(hidden);
+      }
+    }
+    expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/autoWrapped|measureConfig|includePreview/);
+    expect(JSON.stringify(GEMINI_RESPONSE_SCHEMA)).not.toMatch(/"(oneOf|anyOf|const|additionalProperties|\$schema)"/);
+  });
 });
 
 describe('connector provider schema parity', () => {

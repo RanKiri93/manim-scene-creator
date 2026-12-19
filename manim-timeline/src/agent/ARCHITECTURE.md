@@ -143,6 +143,8 @@ graphArea, graphField, shape, matrix, surroundingRect, exit_animation, blink_ani
 
 **`matrix`**: `entries` (rows of LaTeX math, `$` unwrapped, short rows padded, 1-12 × 1-12; a LaTeX matrix string is read with `parseMatrixLatex`), `bracket` (common names such as `pmatrix` or `determinant` are accepted), `align`, `augmentCol` (1 to columns − 1), spacing, `cellColors` and `introStyle` (`write` / `fade_in` / `rows` / `columns` / `entries`, shared with the area enum in the flat Gemini schema). Blink rows, `color` target-animation rows and a single-target `surroundingRect` take `cells: [{ row, col }]`; the surrounding rect also takes `mark: "strike"`. `checkMatrixCells` rejects cells outside the matrix as it is at the clip's start (after any matrix steps), cells on another kind and cells on a non-colour clip. `measureKey` is UI-only like `measure`.
 
+**Graph display options (project v49)**: `axes` takes `axisVisibility` (`both` / `x` / `y`), `xTicks`, `yTicks`, `xTip`, `yTip`; `graphField` takes `directionOnly` (vector mode only); `graphFunctionSeries` takes `showIndexLabel`; other kinds drop them with the usual "not a … field" warning. All are declared once in `GRAPH_DISPLAY_PROPERTIES` and `GRAPH_FIELD_PROPERTIES` (`schemaFragments.ts`) and spread on all four schema paths. The editor-only `measureConfig`, `includePreview`, `autoWrapped` and the preview offer are not model fields.
+
 **Matrix steps** are `target_animation` clips with `mode: "matrix_step"` and one row `{ targetId, step: { op, row, otherRow, factor, entries? } }` (`op` aliases such as `swap` / `scale` / `add` are read; a row with `op` at the top level is read as the step). The result is worked out by `lib/matrixSteps.ts` unless `entries` is given (required for `edit`). `checkMatrixSteps` rejects rows outside the matrix before the step, a missing factor, an `edit` of the wrong size, a step before the matrix has appeared, and other clips on the same matrix that overlap the step. `inspect_scene` reports a step's `matrixStep: { before, after }` and a matrix's `steps`.
 
 **Timeline edits** (`timelineEdits.ts`): a fourth action, `{ action: "TIMELINE", edit: { op: "insert" | "remove" | "scale", … } }`, runs the editor's planners in `lib/timelineSurgery.ts` (`applyTimelineEdit`, new `planScaleRange` / `scaledDurationPatch`). Actions apply in order: the draft scene and its narration (`DraftSession.audio()`) move, later actions see the moved times, and `checkTimelineEdits` reports a refused edit with the clips or narration in the way (validation gets the request-time audio through `ValidateOptions.audioItems`). Approve calls the store's `insertEmptyTimelineTime` / `closeTimelineRange` / new `scaleTimelineRange`; the approve preview moves clips but not the audio lanes.
@@ -344,9 +346,16 @@ Real LLM responses are noisy. The validator has two responsibilities:
 - `graphDot.dot` accepts `attachment` (`function` / `parametric` / `free`), `showCoordinates`,
   `showProjectionGuides` and the label / coordinate styling fields; the same fields at the item top level
   are folded into `dot`. A dot UPDATE is merged over the stored dot, so the patch can be partial.
-- `dot.valueTemplate` (with `showCoordinates`) replaces "(x, y)": `{x}`, `{y}`, `{slope}` are filled in
-  (`lib/graphLiveValue.ts`); other `{names}` are rejected, and `{slope}` needs the dot on (or following) one
-  function plot (`checkLiveValueSlopes`). Inspect reports each dot's `liveLabel` text.
+- `dot.valueTemplate` (with `showCoordinates`) replaces "(x, y)": `{x}`, `{y}`, `{slope}` and `{t}` are filled in
+  (`lib/graphLiveValue.ts`); other `{names}` are rejected, `{slope}` needs the dot on (or following) one
+  function plot, and `{t}` (the curve parameter, never x or scene time) needs a `parametric` attachment whose
+  curve exists (`checkLiveValueSlopes`, on the final virtual scene and only for shown labels, matching the export).
+  Inspect reports each dot's `liveLabel` text, with `{t}` taken from `liveValueParameter(motion)` through the
+  canvas's own `buildGraphAnnotationLayout`.
+- `graphField.directionOnly` is a flag only (`normalizeFieldFields` in `graphRegions.ts`; a flag-only UPDATE never
+  changes the mode, P / Q, colours or seeds); `fieldFacts` reports it for vector fields. A series with
+  `showIndexLabel` reports `index` on the rows where it is on screen (`functionSeriesIndexAt(item, time − start)`,
+  the call `GraphNode.tsx` makes), next to `curves` / `showing`.
 - `dot.trace` (`true` / `{ color?, width?, fadeSeconds? }` / `null`) leaves a trail; inspect reports the trail's
   `from` point and `graphLength` once the dot has moved (`lib/graphDotTrail.ts`).
 - Practice set (`practice/cases.ts`, `practice/run.ts`; runner `manim-timeline/practice/practice.run.test.ts`):
@@ -430,6 +439,7 @@ Real LLM responses are noisy. The validator has two responsibilities:
 - Fills `baseDefaults()` (id, label, layer, startTime, duration, x/y/scale, posSteps, audioTrackId) when the model omits them.
 - Stamps the required `measure: null`, `previewDataUrl: null`, etc. so `useSceneStore.addItem` doesn't explode when it reaches a field that's typed `T | null`.
 - Validates kind-specific requirements, e.g. `graphPlot.axesId` is mandatory **after** the auto-link pass.
+- Axes display fields go through `normalizeAxesDisplay` (CREATE defaults `both` / ticks on / tips absent; UPDATE touches only the keys sent; `false` is kept, `null` resets, an invalid enum or boolean is an error, an `includeTip` change clears `xTip` / `yTip` as explicit `undefined` unless sent in the same patch; ranges and labels are never touched). `showIndexLabel` is validated alone, so toggling it leaves `perN`, `defaults` and duration alone.
 
 **`normalizeTextLine` specifics:**
 
@@ -522,7 +532,7 @@ User-defined rules are appended via `buildSystemPrompt(customRules)` with a sepa
 
 ### 9.2 Schema skew between providers
 
-The envelope in `AGENT_CHAT_RESPONSE_JSON_SCHEMA` (canonical) and `GEMINI_RESPONSE_SCHEMA` (flat) must evolve together. If you add a new optional field under `item`, it must:
+The envelope in `AGENT_CHAT_RESPONSE_JSON_SCHEMA` (canonical) and `GEMINI_RESPONSE_SCHEMA` (flat) must evolve together (the v49 graph options live in one shared fragment, `GRAPH_DISPLAY_PROPERTIES`, spread on `types.ts` CREATE / UPDATE and `gemini.ts` item / updates; `schema.test.ts` asserts all seven properties and the `{t}` wording are identical on the four paths). If you add a new optional field under `item`, it must:
 
 - Still validate under the canonical schema (OpenAI / Anthropic).
 - Be added to the Gemini schema under `item.properties` with a descriptive `description` — Gemini ignores undeclared properties when composing its output.
@@ -646,7 +656,10 @@ runTurn ─► runLoopTurn ─► DraftSession (request-time snapshot)
   `measureText` (draft results are keyed by `textMeasureSourceKey`; a stale or contradicted base measurement is
   measured again once, see §5.2). `review_scene` also reports `splitFormula` / `digitComma` (§7.0a), and the
   `inspect_scene` / `review_scene` tool descriptions mention the pinned-box bounds and the direction warnings.
-  `lineStyle` in both schemas (`schemaFragments.ts`, one description) is top-level for `shape`, `graphPlot` and
+  Recipes R3 (`"t = {t}"`), R8 step 6 (`showIndexLabel` on one of several parallel series, its check mentions `index`),
+  R13 step 4 (`directionOnly`, toggled by a flag-only UPDATE) and R25 step 8 (a rail is axes with `axisVisibility "x"`;
+  a curve's own `t = {t}` can replace a proxy clock; the index switches when n starts drawing, not when its text row
+  appears) carry the v49 options; no new recipe. `lineStyle` in both schemas (`schemaFragments.ts`, one description) is top-level for `shape`, `graphPlot` and
   `graphCurve`; a `graphFunctionSeries` uses `defaults.lineStyle` or `perN[n].lineStyle`.
 - **`loop/runAgentLoop.ts`.** At most `MAX_LOOP_STEPS` (10) model calls. Ends on `finish({reply})`, on a
   plain answer without tool calls, or at the limit (`stoppedEarly`, never auto-applied). Progress

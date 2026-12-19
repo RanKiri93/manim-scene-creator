@@ -74,7 +74,7 @@ import {
   resolveAttachedGraphDot,
   resolveGraphDotPosition,
 } from '@/lib/graphMotion';
-import { dotFunctionPlot, parseLiveValueTemplate, templateUsesSlope } from '@/lib/graphLiveValue';
+import { dotFunctionPlot, parseLiveValueTemplate, templateUsesParameter, templateUsesSlope } from '@/lib/graphLiveValue';
 import { DEFAULT_CAMERA_DURATION, MIN_CAMERA_DURATION, validateCameraMove } from '@/lib/camera';
 import type { CameraMoveItem, SceneDefaults } from '@/types/scene';
 import { mergeTextLineUpdate, withParsedSegments } from './textDraft';
@@ -633,17 +633,18 @@ const OPTIONAL_FIELDS_BY_KIND: Partial<Record<SceneItem['kind'], readonly string
     'axisColor', 'axisStrokeWidth', 'tickLength', 'tickColor', 'tickStrokeWidth', 'numberColor',
     'numberFontSize', 'tipShape', 'tipHeight', 'tipWidth', 'tipStrokeWidth', 'tipFillOpacity', 'tipLength',
     'xRange', 'yRange', 'scaleX', 'scaleY', 'xLabel', 'yLabel', 'includeNumbers', 'includeTip',
+    'axisVisibility', 'xTicks', 'yTicks', 'xTip', 'yTip',
   ],
   graphPlot: ['lineStyle', 'fn', 'xDomain', 'color', 'strokeWidth'],
   graphCurve: ['lineStyle', 'curve', 'tDomain', 'color', 'strokeWidth', 'jsXExpr', 'pyXExpr', 'jsYExpr', 'pyYExpr', 'exprX', 'xExpr', 'exprY', 'yExpr'],
   graphDot: ['dot', 'axesId', ...GRAPH_DOT_TOP_LEVEL_ALIASES],
-  graphFunctionSeries: ['displayMode', 'perN', 'defaults', 'jsExpr', 'pyExpr', 'nMin', 'nMax', 'mode', 'xDomain'],
+  graphFunctionSeries: ['displayMode', 'perN', 'defaults', 'jsExpr', 'pyExpr', 'nMin', 'nMax', 'mode', 'xDomain', 'showIndexLabel'],
   graphPointSequence: ['perN', 'defaults', 'jsXExpr', 'pyXExpr', 'jsYExpr', 'pyYExpr', 'exprX', 'xExpr', 'exprY', 'yExpr', 'nMin', 'nMax', 'mode'],
   graphArea: ['area', 'mode', 'fillColor', 'fillOpacity', 'strokeColor', 'strokeWidth', 'introStyle'],
   graphField: [
     'fieldMode', 'jsExprSlope', 'pyExprSlope', 'slopeArrowLength', 'jsExprP', 'pyExprP', 'jsExprQ', 'pyExprQ',
     'fieldGridStep', 'fieldColormap', 'colorSchemeMin', 'colorSchemeMax', 'arrowStrokeWidth', 'streamPoints',
-    'streamDt', 'streamVirtualTime',
+    'streamDt', 'streamVirtualTime', 'directionOnly',
   ],
   shape: ['endpoints', 'angle'],
   matrix: ['entries', 'bracket', 'align', 'augmentCol', 'rowSpacing', 'colSpacing', 'fontSize', 'color', 'cellColors', 'introStyle'],
@@ -676,7 +677,7 @@ function normalizeCreateItem(
     case 'textLine':
       return normalizeTextLine(raw, errors, prefix);
     case 'axes':
-      return normalizeAxes(raw);
+      return normalizeAxes(raw, errors, prefix);
     case 'graphPlot':
       return normalizeGraphPlot(raw, errors, prefix);
     case 'graphCurve':
@@ -1139,6 +1140,20 @@ function normalizeUpdates(
       if (next.transformConfig && !('animStyle' in patch)) next.animStyle = 'transform';
     }
   }
+  if (targetKind === 'axes') {
+    for (const key of ['axisVisibility', 'xTicks', 'yTicks', 'xTip', 'yTip'] as const) delete next[key];
+    Object.assign(next, normalizeAxesDisplay(patch, `${prefix}.updates`, errors, true));
+  }
+  if (targetKind === 'graphFunctionSeries' && 'showIndexLabel' in patch) {
+    // Display only: perN, defaults and timing are left alone.
+    const v = patch.showIndexLabel;
+    if (typeof v === 'boolean') next.showIndexLabel = v;
+    else if (v === null) next.showIndexLabel = false;
+    else {
+      errors.push(`${prefix}.updates.showIndexLabel must be true or false, got ${JSON.stringify(v)}.`);
+      delete next.showIndexLabel;
+    }
+  }
   if (targetKind === 'graphFunctionSeries') {
     if ('perN' in patch) {
       // Coerce perN entries: stringify integer keys, drop unknown fields,
@@ -1558,7 +1573,48 @@ function updateHasTextStyleChange(updates: Partial<SceneItem>): boolean {
   return false;
 }
 
-function normalizeAxes(raw: Record<string, unknown>): AxesItem {
+/**
+ * Per-axis display fields of an axes CREATE (`patch` false: defaults filled like
+ * `createAxes`) or UPDATE patch (only the keys present). Invalid values are errors. `xTip` /
+ * `yTip` absent = follow `includeTip`; on an UPDATE that changes `includeTip` they are cleared
+ * unless the same patch sets them (as the editor's shared tip switch does). Ranges and labels are
+ * untouched, so a hidden axis keeps them.
+ */
+function normalizeAxesDisplay(
+  raw: Record<string, unknown>,
+  path: string,
+  errors: string[],
+  patch: boolean,
+): Partial<Pick<AxesItem, 'axisVisibility' | 'xTicks' | 'yTicks' | 'xTip' | 'yTip'>> {
+  const out: Partial<Pick<AxesItem, 'axisVisibility' | 'xTicks' | 'yTicks' | 'xTip' | 'yTip'>> = {};
+  if (!patch) Object.assign(out, { axisVisibility: 'both', xTicks: true, yTicks: true });
+  if ('axisVisibility' in raw) {
+    const v = raw.axisVisibility;
+    if (v === 'both' || v === 'x' || v === 'y') out.axisVisibility = v;
+    else if (v === null) out.axisVisibility = 'both';
+    else errors.push(`${path}.axisVisibility must be "both", "x" or "y", got ${JSON.stringify(v)}.`);
+  }
+  for (const key of ['xTicks', 'yTicks'] as const) {
+    if (!(key in raw)) continue;
+    const v = raw[key];
+    if (typeof v === 'boolean') out[key] = v;
+    else if (v === null) out[key] = true;
+    else errors.push(`${path}.${key} must be true or false, got ${JSON.stringify(v)}.`);
+  }
+  for (const key of ['xTip', 'yTip'] as const) {
+    if (!(key in raw)) {
+      if (patch && 'includeTip' in raw) out[key] = undefined;
+      continue;
+    }
+    const v = raw[key];
+    if (typeof v === 'boolean') out[key] = v;
+    else if (v === null) out[key] = undefined;
+    else errors.push(`${path}.${key} must be true or false (or null to follow includeTip), got ${JSON.stringify(v)}.`);
+  }
+  return out;
+}
+
+function normalizeAxes(raw: Record<string, unknown>, errors: string[], prefix: string): AxesItem {
   const base = baseDefaults(raw);
   const xRange = Array.isArray(raw.xRange) && raw.xRange.length === 3
     ? (raw.xRange as AxesItem['xRange'])
@@ -1632,6 +1688,7 @@ function normalizeAxes(raw: Record<string, unknown>): AxesItem {
     tipWidth,
     tipStrokeWidth,
     tipFillOpacity,
+    ...normalizeAxesDisplay(raw, `${prefix}.item`, errors, false),
     axisPreviewDataUrl: null,
     axisPreviewError: null,
     axisPreviewHash: null,
@@ -2011,7 +2068,9 @@ function normalizeGraphDotFields(
     const template = raw.valueTemplate.trim();
     const { unknown } = parseLiveValueTemplate(template);
     if (unknown.length) {
-      errors.push(`${path}.valueTemplate uses {${unknown.join('}, {')}}; only {x}, {y} and {slope} are filled in.`);
+      errors.push(
+        `${path}.valueTemplate uses {${unknown.join('}, {')}}; only {x}, {y}, {slope} (dot on a function plot) and {t} (curve parameter of a dot on a parametric curve) are filled in.`,
+      );
       return null;
     }
     if (template) dot.valueTemplate = template;
@@ -2497,6 +2556,11 @@ function normalizeGraphFunctionSeries(
 
   const defaults = normalizeFunctionSeriesDefaults(raw.defaults);
   const perN = normalizePerNDict(raw.perN);
+  let showIndexLabel = false;
+  if (typeof raw.showIndexLabel === 'boolean') showIndexLabel = raw.showIndexLabel;
+  else if (raw.showIndexLabel != null) {
+    errors.push(`${prefix}.item.showIndexLabel must be true or false, got ${JSON.stringify(raw.showIndexLabel)}.`);
+  }
 
   const partial: GraphFunctionSeriesItem = {
     ...base,
@@ -2516,6 +2580,7 @@ function normalizeGraphFunctionSeries(
     perN,
     perNErrors: {},
     topLevelError: null,
+    showIndexLabel,
   };
 
   const durationExplicit =
@@ -2854,7 +2919,11 @@ function normalizeShape(raw: Record<string, unknown>, errors: string[], prefix: 
   };
 }
 
-/** A dot whose live label shows `{slope}` must sit on (or follow) one function plot. */
+/**
+ * Live labels checked on the scene the actions produce (so a same-batch attachment change or
+ * detachment counts): `{slope}` needs one function plot the dot sits on or follows; `{t}` needs
+ * the dot attached to a parametric curve (as the export requires). `{t}` is never read as x.
+ */
 function checkLiveValueSlopes(actions: AgentAction[], currentItems: Map<ItemId, SceneItem>, errors: string[]): void {
   const touched = actions.flatMap((a, i) =>
     a.action === 'CREATE' && a.item.kind === 'graphDot' ? [[i, a.item.id] as const] : a.action === 'UPDATE' ? [[i, a.itemId] as const] : [],
@@ -2863,9 +2932,22 @@ function checkLiveValueSlopes(actions: AgentAction[], currentItems: Map<ItemId, 
   const virtual = virtualSceneAfter(currentItems, actions);
   for (const [i, id] of touched) {
     const dot = virtual.get(id);
-    if (dot?.kind !== 'graphDot' || !dot.dot.showCoordinates || !templateUsesSlope(dot.dot.valueTemplate)) continue;
-    const r = dotFunctionPlot(dot, virtual);
-    if (r.error != null) errors.push(`actions[${i}]: dot "${id}" shows {slope} but ${r.error}`);
+    if (dot?.kind !== 'graphDot' || !dot.dot.showCoordinates) continue;
+    if (templateUsesSlope(dot.dot.valueTemplate)) {
+      const r = dotFunctionPlot(dot, virtual);
+      if (r.error != null) errors.push(`actions[${i}]: dot "${id}" shows {slope} but ${r.error}`);
+    }
+    if (templateUsesParameter(dot.dot.valueTemplate)) {
+      const attachment = dot.dot.attachment;
+      if (attachment?.kind !== 'parametric') {
+        const where = attachment?.kind === 'function' ? 'on a function plot' : 'free';
+        errors.push(
+          `actions[${i}]: dot "${id}" shows {t}, the curve parameter, but it is ${where}. Attach it to a parametric curve (attachment { kind: "parametric", graphCurveId, t }), or use {x} instead of {t}.`,
+        );
+      } else if (virtual.get(attachment.graphCurveId)?.kind !== 'graphCurve') {
+        errors.push(`actions[${i}]: dot "${id}" shows {t} but its parametric curve "${attachment.graphCurveId}" is not in the scene.`);
+      }
+    }
   }
 }
 

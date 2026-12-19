@@ -1,6 +1,7 @@
 import { AGENT_ALLOWED_KINDS } from '../types';
 import {
   GRAPH_AREA_PROPERTIES,
+  GRAPH_DISPLAY_PROPERTIES,
   GRAPH_DOT_SCHEMA,
   GRAPH_FIELD_PROPERTIES,
   GRAPH_FOLLOW_ROW_PROPERTIES,
@@ -253,6 +254,7 @@ export const GEMINI_RESPONSE_SCHEMA = {
                   'For kind="graphFunctionSeries": per-index styling overrides. Keys are the stringified integer `n`, values are partial `{ color, strokeWidth, lineStyle, animDuration, waitAfter }` objects. Omit on CREATE unless the user asked for specific indices. On UPDATE, only include the indices you want to change — the app deep-merges this patch with the existing perN dictionary; indices you omit are preserved as-is.',
               },
               ...GRAPH_FIELD_PROPERTIES,
+              ...GRAPH_DISPLAY_PROPERTIES,
               ...GRAPH_AREA_PROPERTIES,
               ...TEXT_ANIM_PROPERTIES,
               ...MATRIX_PROPERTIES,
@@ -421,6 +423,7 @@ export const GEMINI_RESPONSE_SCHEMA = {
               angle: SHAPE_ANGLE_SCHEMA,
               ...SHAPE_PROPERTIES,
               ...GRAPH_FIELD_PROPERTIES,
+              ...GRAPH_DISPLAY_PROPERTIES,
               ...GRAPH_AREA_PROPERTIES,
               ...TEXT_ANIM_PROPERTIES,
               ...MATRIX_PROPERTIES,

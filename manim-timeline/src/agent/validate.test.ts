@@ -2327,3 +2327,91 @@ describe('textLine screen pins', () => {
     expect('pinnedToScreen' in (r.response.actions[2] as { item: object }).item).toBe(false);
   });
 });
+
+describe('graph display options (v49)', () => {
+  const ok = (r: ReturnType<typeof validateAgentResponse>) => {
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    return r.response.actions;
+  };
+  const created = (r: ReturnType<typeof validateAgentResponse>) => (ok(r)[0] as unknown as { item: Record<string, unknown> }).item;
+  const updates = (r: ReturnType<typeof validateAgentResponse>) => (ok(r)[0] as unknown as { updates: Record<string, unknown> }).updates;
+  const update = (itemId: string, u: Record<string, unknown>, items: Map<string, SceneItem>) =>
+    validateAgentResponse({ reply: 'x', actions: [{ action: 'UPDATE', itemId, updates: u }] }, items);
+  function series(): GraphFunctionSeriesItem {
+    return {
+      id: 'fs1', kind: 'graphFunctionSeries', label: 's', layer: 0, startTime: 0, duration: 5, x: 0, y: 0, scale: 1,
+      posSteps: [{ kind: 'absolute' }], audioTrackId: null, axesId: 'ax1', jsExpr: 'x**n', pyExpr: 'x**n', nMin: 1, nMax: 4,
+      mode: 'replacement', displayMode: 'individual', xDomain: null,
+      defaults: { color: '#3b82f6', strokeWidth: 4, lineStyle: 'solid', animDuration: 1, waitAfter: 0.3 },
+      perN: { '2': { color: '#ff0000', waitAfter: 2 } }, perNErrors: {}, topLevelError: null, showIndexLabel: false,
+    };
+  }
+
+  it('fills the factory defaults on CREATE and keeps explicit choices', () => {
+    const plain = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'a', kind: 'axes' } }] }, new Map()));
+    expect(plain).toMatchObject({ axisVisibility: 'both', xTicks: true, yTicks: true, includeTip: true });
+    expect('xTip' in plain || 'yTip' in plain).toBe(false);
+    // An x-only clock rail: explicit domains kept for both axes, labels kept, tips inherit includeTip false.
+    const rail = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: {
+      id: 'clock', kind: 'axes', xRange: [0, 4, 1], yRange: [-1, 1, 1], xLabel: 't', yLabel: 'y', includeTip: false, axisVisibility: 'x', yTicks: false,
+    } }] }, new Map()));
+    expect(rail).toMatchObject({ axisVisibility: 'x', xTicks: true, yTicks: false, includeTip: false, xRange: [0, 4, 1], yRange: [-1, 1, 1], xLabel: 't', yLabel: 'y' });
+    expect('xTip' in rail).toBe(false);
+    // Asymmetric tips override includeTip per axis.
+    const tips = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'a', kind: 'axes', includeTip: true, xTip: false, yTip: true } }] }, new Map()));
+    expect(tips).toMatchObject({ includeTip: true, xTip: false, yTip: true });
+    const fs = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'fs', kind: 'graphFunctionSeries', axesId: 'ax1', jsExpr: 'x**n', nMin: 1, nMax: 3 } }] }, new Map([['ax1', axes('ax1')]])));
+    expect(fs.showIndexLabel).toBe(false);
+    const fsOn = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'fs', kind: 'graphFunctionSeries', axesId: 'ax1', jsExpr: 'x**n', nMin: 1, nMax: 3, showIndexLabel: true } }] }, new Map([['ax1', axes('ax1')]])));
+    expect(fsOn.showIndexLabel).toBe(true);
+  });
+
+  it('patches only what an UPDATE names; a shared tip change clears overrides unless set too', () => {
+    const items = new Map<string, SceneItem>([['ax1', { ...axes('ax1'), axisVisibility: 'x', xTicks: false, yTicks: true, xTip: false, yTip: true }]]);
+    expect(updates(update('ax1', { yTicks: false }, items))).toEqual({ yTicks: false });
+    expect(updates(update('ax1', { xTicks: true, axisVisibility: 'y' }, items))).toEqual({ xTicks: true, axisVisibility: 'y' });
+    // Restore both axes; false is preserved, not dropped.
+    expect(updates(update('ax1', { axisVisibility: 'both', xTip: false }, items))).toEqual({ axisVisibility: 'both', xTip: false });
+    const shared = updates(update('ax1', { includeTip: false }, items));
+    expect(shared).toEqual({ includeTip: false, xTip: undefined, yTip: undefined });
+    expect('xTip' in shared && 'yTip' in shared).toBe(true);
+    expect(updates(update('ax1', { includeTip: true, yTip: false }, items))).toEqual({ includeTip: true, xTip: undefined, yTip: false });
+    // null returns a tip to includeTip and ticks / visibility to their defaults.
+    expect(updates(update('ax1', { xTip: null, xTicks: null, axisVisibility: null }, items))).toEqual({ xTip: undefined, xTicks: true, axisVisibility: 'both' });
+  });
+
+  it('rejects invalid values and ignores the fields on other kinds', () => {
+    const items = new Map<string, SceneItem>([['ax1', axes('ax1')], ['tl1', textLine('tl1')], ['fs1', series()]]);
+    for (const [u, msg] of [
+      [{ axisVisibility: 'none' }, /updates\.axisVisibility must be "both", "x" or "y", got "none"/],
+      [{ xTicks: 'yes' }, /updates\.xTicks must be true or false, got "yes"/],
+      [{ yTip: 0 }, /updates\.yTip must be true or false \(or null to follow includeTip\), got 0/],
+    ] as const) {
+      const r = update('ax1', u, items);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors.join(' ')).toMatch(msg);
+    }
+    const badCreate = validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'a', kind: 'axes', axisVisibility: 'horizontal' } }] }, new Map());
+    expect(badCreate.ok).toBe(false);
+    const badSeries = update('fs1', { showIndexLabel: 'on' }, items);
+    expect(badSeries.ok).toBe(false);
+    if (!badSeries.ok) expect(badSeries.errors.join(' ')).toMatch(/updates\.showIndexLabel must be true or false/);
+    const wrongKind = update('tl1', { xTicks: false, showIndexLabel: true, directionOnly: true, fontSize: 40 }, items);
+    expect(updates(wrongKind)).toEqual({ fontSize: 40 });
+    expect(wrongKind.ok && wrongKind.warnings).toEqual([
+      'actions[0].updates.xTicks is not a textLine field and was ignored.',
+      'actions[0].updates.showIndexLabel is not a textLine field and was ignored.',
+      'actions[0].updates.directionOnly is not a textLine field and was ignored.',
+    ]);
+    const axesWrong = update('ax1', { showIndexLabel: true }, items);
+    expect(updates(axesWrong)).toEqual({});
+    const textCreate = created(validateAgentResponse({ reply: 'x', actions: [{ action: 'CREATE', item: { id: 'p', kind: 'textLine', raw: 'שלום', xTicks: false, showIndexLabel: true } }] }, new Map()));
+    expect('xTicks' in textCreate || 'showIndexLabel' in textCreate).toBe(false);
+  });
+
+  it('toggles a series index label without touching per-n styles, defaults or duration', () => {
+    const items = new Map<string, SceneItem>([['ax1', axes('ax1')], ['fs1', series()]]);
+    expect(updates(update('fs1', { showIndexLabel: true }, items))).toEqual({ showIndexLabel: true });
+    expect(updates(update('fs1', { showIndexLabel: false }, items))).toEqual({ showIndexLabel: false });
+  });
+});
