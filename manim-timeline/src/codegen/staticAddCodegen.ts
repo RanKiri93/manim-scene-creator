@@ -1,5 +1,7 @@
 import type { ExportLeaf } from './flattenExport';
 import {
+  functionSeriesHasIndexLabel,
+  functionSeriesIndexLabelVar,
   graphAreaBoundaryPlotVars,
   overlayAreaVar,
   overlayCurveVar,
@@ -54,7 +56,11 @@ function staticAddExprsForLeaf(
     case 'graphFunctionSeries': {
       const ax = idToVarName.get(leaf.axesId);
       if (!ax) return [];
-      return [`${ax}_fs_${pythonOverlaySuffix(leaf.id)}`];
+      // A scene-start series shows its index label from the start (set in the def).
+      return [
+        `${ax}_fs_${pythonOverlaySuffix(leaf.id)}`,
+        ...(functionSeriesHasIndexLabel(leaf) ? [functionSeriesIndexLabelVar(ax, leaf.id)] : []),
+      ];
     }
     case 'graphPointSequence': {
       const ax = idToVarName.get(leaf.axesId);

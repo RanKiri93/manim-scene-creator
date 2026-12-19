@@ -14,6 +14,7 @@ import { canBeTargetAnimationTarget } from '@/lib/time';
 import { evaluateCurvePoint, evaluateGraphY, graphFollowArcTable, graphMotionConflicts, resolveGraphDotPosition } from '@/lib/graphMotion';
 import {
   overlayDotVar,
+  graphDotShowsParameter,
   pythonOverlaySuffix,
   resolveExitTargetsForExport,
 } from './graphCodegen';
@@ -478,7 +479,12 @@ export function buildTargetAnimationPlayBlock(
         : `(lambda t: ${oneLinePyExpr(source?.kind === 'graphCurve' ? source.curve.pyYExpr : undefined, '0')})(${pExpr})`;
       const rate = row.easing === 'linear' ? 'linear' : 'smooth';
       const runTime = Math.max(0.01, clip.duration).toFixed(6);
-      const main = `UpdateFromAlphaFunc(${dVar}, lambda _mob, alpha: ${updateVar}((${xExpr}, ${yExpr})), rate_func=${rate}, run_time=${runTime})`;
+      // A `{t}` label also needs the parameter itself: bind it once and pass it next to the point.
+      const showsT = !functionMode && graphDotShowsParameter(dot);
+      const call = showsT
+        ? `(lambda _t: ${updateVar}(((lambda t: ${oneLinePyExpr(source?.kind === 'graphCurve' ? source.curve.pyXExpr : undefined, 't')})(_t), (lambda t: ${oneLinePyExpr(source?.kind === 'graphCurve' ? source.curve.pyYExpr : undefined, '0')})(_t)), _t))(${pExpr})`
+        : `${updateVar}((${xExpr}, ${yExpr}))`;
+      const main = `UpdateFromAlphaFunc(${dVar}, lambda _mob, alpha: ${call}, rate_func=${rate}, run_time=${runTime})`;
       const linkedMobjects = [
         dot.dot.label.trim() ? `${dVar}_lbl` : null,
         dot.dot.showCoordinates ? `${dVar}_coord` : null,

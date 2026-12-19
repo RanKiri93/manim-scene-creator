@@ -40,8 +40,12 @@ import {
   liveTemplateTexSource,
   parseLiveValueTemplate,
   PLOT_SLOPE_STEP,
+  templateUsesParameter,
   templateUsesSlope,
 } from '@/lib/graphLiveValue';
+import { type AxisDisplay, type ResolvedAxisDisplay, resolveAxisDisplay } from '@/lib/axesPreviewRequest';
+import { GRAPH_FIELD_ZERO_VECTOR, graphFieldArrowLength } from '@/lib/graphFieldDisplay';
+import { quoteOneLine } from '@/lib/sceneItemIds';
 
 export function manimColor(hex: string): string {
   return `ManimColor("${hex}")`;
@@ -56,6 +60,8 @@ export function pythonOverlaySuffix(id: ItemId): string {
 }
 
 export function generateAxesDef(item: AxesItem, axVar: string, indent: number): string {
+  const display = resolveAxisDisplay(item);
+  if (display.custom) return generateCustomAxesDef(item, display, axVar, indent);
   const pad = ' '.repeat(indent);
   const inner = ' '.repeat(indent + 4);
 
@@ -193,6 +199,104 @@ export function generateAxesDef(item: AxesItem, axVar: string, indent: number): 
   return s;
 }
 
+const pyBool = (b: boolean) => (b ? 'True' : 'False');
+
+/**
+ * Axes with per-axis display (one visible rail, or ticks / tips that differ per axis). Mirrors the
+ * measure server's `_axes_preview_group` (stage 4), which the editor preview is built from:
+ * explicit full ranges, per-axis `x_axis_config` / `y_axis_config` for ticks, tip and (hidden)
+ * numbers, tip keys only when some axis has a tip, global `tips=False` only when none has, a
+ * hidden axis kept inside the `Axes` as an invisible bare shaft (so `c2p` and the centred group
+ * keep its range) with no label, and tick / tip styling only where ticks / a tip exist.
+ */
+function generateCustomAxesDef(
+  item: AxesItem,
+  display: ResolvedAxisDisplay,
+  axVar: string,
+  indent: number,
+): string {
+  const pad = ' '.repeat(indent);
+  const inner = ' '.repeat(indent + 4);
+  const [xMin, xMax, xStep] = item.xRange;
+  const [yMin, yMax, yStep] = item.yRange;
+  const anyTip = display.x.tip || display.y.tip;
+  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+  const axisConfig: string[] = [];
+  if (item.includeNumbers) axisConfig.push('"include_numbers": True');
+  if (finite(item.numberFontSize)) axisConfig.push(`"font_size": ${item.numberFontSize}`);
+  const numberColor = typeof item.numberColor === 'string' ? item.numberColor.trim() : '';
+  if (numberColor) axisConfig.push(`"decimal_number_config": {"color": ${manimColor(numberColor)}}`);
+  const axisColor = typeof item.axisColor === 'string' ? item.axisColor.trim() : '';
+  if (axisColor) axisConfig.push(`"stroke_color": ${manimColor(axisColor)}`);
+  if (finite(item.axisStrokeWidth)) axisConfig.push(`"stroke_width": ${item.axisStrokeWidth}`);
+  if (finite(item.tickLength)) axisConfig.push(`"tick_size": ${item.tickLength}`);
+  if (anyTip) {
+    if (item.tipShape && item.tipShape !== 'default') axisConfig.push(`"tip_shape": ${item.tipShape}`);
+    if (finite(item.tipHeight)) axisConfig.push(`"tip_height": ${item.tipHeight}`);
+    if (finite(item.tipWidth)) axisConfig.push(`"tip_width": ${item.tipWidth}`);
+  }
+  const perAxis = (d: AxisDisplay) =>
+    `{"include_tip": ${pyBool(d.tip)}, "include_ticks": ${pyBool(d.ticks)}${d.visible ? '' : ', "include_numbers": False'}}`;
+
+  let s = `${pad}${axVar} = Axes(\n`;
+  s += `${inner}x_range=[${xMin}, ${xMax}, ${xStep}],\n`;
+  s += `${inner}y_range=[${yMin}, ${yMax}, ${yStep}],\n`;
+  s += `${inner}x_length=${((xMax - xMin) * item.scaleX).toFixed(2)},\n`;
+  s += `${inner}y_length=${((yMax - yMin) * item.scaleY).toFixed(2)},\n`;
+  if (!anyTip) s += `${inner}tips=False,\n`;
+  if (axisConfig.length > 0) s += `${inner}axis_config={${axisConfig.join(', ')}},\n`;
+  s += `${inner}x_axis_config=${perAxis(display.x)},\n`;
+  s += `${inner}y_axis_config=${perAxis(display.y)},\n`;
+  s += `${pad})\n`;
+
+  // A hidden axis keeps its bare shaft (no ticks, numbers or tip) as part of the Axes.
+  for (const [name, d] of [['x_axis', display.x], ['y_axis', display.y]] as const) {
+    if (d.visible) continue;
+    s += `${pad}${axVar}.${name}.set_stroke(opacity=0)\n`;
+    s += `${pad}${axVar}.${name}.set_fill(opacity=0)\n`;
+  }
+
+  const tickStyle: string[] = [];
+  const tickColor = typeof item.tickColor === 'string' ? item.tickColor.trim() : '';
+  if (tickColor) tickStyle.push(`color=${manimColor(tickColor)}`);
+  if (finite(item.tickStrokeWidth)) tickStyle.push(`width=${item.tickStrokeWidth}`);
+  const tickAxes = (['x', 'y'] as const).filter((a) => display[a].ticks).map((a) => `${axVar}.${a}_axis`);
+  if (tickStyle.length > 0 && tickAxes.length > 0) {
+    s += `${pad}for _axis in [${tickAxes.join(', ')}]:\n`;
+    s += `${inner}if hasattr(_axis, "ticks") and len(_axis.ticks.submobjects) > 0:\n`;
+    s += `${inner}    _axis.ticks.set_stroke(${tickStyle.join(', ')})\n`;
+  }
+
+  const tipAxes = (['x', 'y'] as const).filter((a) => display[a].tip).map((a) => `${axVar}.${a}_axis`);
+  const tipStroke = finite(item.tipStrokeWidth) && item.tipStrokeWidth >= 0 ? `width=${item.tipStrokeWidth}` : null;
+  const tipFill = finite(item.tipFillOpacity) ? Math.max(0, Math.min(1, item.tipFillOpacity)) : null;
+  if (tipAxes.length > 0 && (tipStroke != null || tipFill != null)) {
+    s += `${pad}for _axis in [${tipAxes.join(', ')}]:\n`;
+    s += `${inner}_tip = getattr(_axis, "tip", None)\n`;
+    s += `${inner}if _tip is not None:\n`;
+    if (tipStroke != null) s += `${inner}    _tip.set_stroke(${tipStroke})\n`;
+    if (tipFill != null) s += `${inner}    _tip.set_fill(opacity=${tipFill.toFixed(4)})\n`;
+  }
+
+  // Labels only for visible axes, as submobjects of the axes. Beside the end when the axis has a
+  // tip (the tip takes the end, so no number sits there); past the end when it has none, where
+  // the last number would otherwise be under the label.
+  const labelVars: string[] = [];
+  if (display.x.label) {
+    s += `${pad}${axVar}_xlabel = HebrewMathLine(${pythonStringLiteral(display.x.label)}, font_size=36, hebrew_font="Alef")\n`;
+    s += `${pad}${axVar}_xlabel.next_to(${axVar}.x_axis.get_end(), ${display.x.tip ? 'DOWN' : 'RIGHT'}, buff=0.25)\n`;
+    labelVars.push(`${axVar}_xlabel`);
+  }
+  if (display.y.label) {
+    s += `${pad}${axVar}_ylabel = HebrewMathLine(${pythonStringLiteral(display.y.label)}, font_size=36, hebrew_font="Alef")\n`;
+    s += `${pad}${axVar}_ylabel.next_to(${axVar}.y_axis.get_end(), ${display.y.tip ? 'LEFT' : 'UP'}, buff=0.25)\n`;
+    labelVars.push(`${axVar}_ylabel`);
+  }
+  if (labelVars.length > 0) s += `${pad}${axVar}.add(${labelVars.join(', ')})\n`;
+  return s;
+}
+
 export function generateAxesPos(
   item: AxesItem,
   axVar: string,
@@ -316,6 +420,16 @@ export function graphDotAnnotationVars(dVar: string, dot: GraphDotItem['dot']): 
   ];
 }
 
+/** True when a function series shows its `n = k` index label (opt-in, and it has indices). */
+export function functionSeriesHasIndexLabel(item: GraphFunctionSeriesItem): boolean {
+  return item.showIndexLabel === true && functionSeriesIndices(item).length > 0;
+}
+
+/** Python variable of a function series' index label (one per series, outside the curve group). */
+export function functionSeriesIndexLabelVar(axVar: string, itemId: ItemId): string {
+  return `${axVar}_fs_${pythonOverlaySuffix(itemId)}_idx`;
+}
+
 /** Emit `self.play(FadeOut|...)` for resolved Python target expression(s). */
 export function formatExitPlayLine(
   targets: string,
@@ -425,6 +539,10 @@ export function resolveExitTargetsForExport(
     const axVar = idToVarName.get(target.axesId);
     if (!axVar) return null;
     const suf = pythonOverlaySuffix(target.id);
+    // The index label leaves with the series on an exit; surrounds measure the curves only.
+    const label = purpose === 'exit' && functionSeriesHasIndexLabel(target)
+      ? `, ${functionSeriesIndexLabelVar(axVar, target.id)}`
+      : '';
     if (purpose === 'exit' && target.mode === 'replacement') {
       const list = functionSeriesIndices(target);
       const firstN = list.length > 0 ? list[0]! : null;
@@ -435,11 +553,11 @@ export function resolveExitTargetsForExport(
         // `functionSeriesCurveVar` in `functionSeriesCodegen.ts` (circular
         // import avoided by inlining).
         const ns = firstN < 0 ? `m${Math.abs(firstN)}` : String(firstN);
-        return `${axVar}_fs_${suf}_n${ns}`;
+        return `${axVar}_fs_${suf}_n${ns}${label}`;
       }
       return null;
     }
-    return `${axVar}_fs_${suf}`;
+    return `${axVar}_fs_${suf}${label}`;
   }
   if (target.kind === 'graphPointSequence') {
     const axVar = idToVarName.get(target.axesId);
@@ -584,7 +702,14 @@ export function generateGraphOverlayZIndexLines(
   }
   if (ov.kind === 'graphFunctionSeries') {
     const suf = pythonOverlaySuffix(ov.id);
-    return `${pad}${axVar}_fs_${suf}.set_z_index(${z})\n`;
+    let s = `${pad}${axVar}_fs_${suf}.set_z_index(${z})\n`;
+    // The index label sits half a step above its series, so a curve drawn through the corner
+    // never covers it (an equal z would leave the order to the scene list). Its setter re-applies
+    // this to the text it swaps in.
+    if (functionSeriesHasIndexLabel(ov)) {
+      s += `${pad}${functionSeriesIndexLabelVar(axVar, ov.id)}.set_z_index(${(zIndex + 0.5).toFixed(6)})\n`;
+    }
+    return s;
   }
   if (ov.kind === 'graphPointSequence') {
     return `${pad}${overlayPointSequenceGroupVar(axVar, ov.id)}.set_z_index(${z})\n`;
@@ -785,8 +910,17 @@ export function generateGraphDotDef(
   const pyCoordinate = dot.showCoordinates ? `${dVar}_coord` : 'None';
   const pyGuideV = dot.showProjectionGuides ? `${dVar}_guide_v` : 'None';
   const pyGuideH = dot.showProjectionGuides ? `${dVar}_guide_h` : 'None';
-  s += `${pad}${dVar}_update = lambda point: _graph_update_dot(${dVar}, point, ${pyLabel}, ${pyCoordinate}, ${pyGuideV}, ${pyGuideH}, ${axVar}, ${dot.labelDir}, ${Number.isFinite(dot.labelSpacing) ? dot.labelSpacing : 0.15}, ${dot.coordinateDir ?? 'DOWN'}, ${Number.isFinite(dot.coordinateSpacing) ? dot.coordinateSpacing : 0.15}, ${Math.max(0, Math.min(6, Math.trunc(dot.coordinatePrecision ?? 2)))})\n`;
+  // A `{t}` label takes the curve parameter as a separate argument; the point stays an (x, y)
+  // pair for the dot and the guides. Other dots keep the one-argument updater.
+  const usesT = graphDotShowsParameter(item);
+  s += `${pad}${dVar}_update = lambda point${usesT ? ', param=None' : ''}: _graph_update_dot(${dVar}, point, ${pyLabel}, ${pyCoordinate}, ${pyGuideV}, ${pyGuideH}, ${axVar}, ${dot.labelDir}, ${Number.isFinite(dot.labelSpacing) ? dot.labelSpacing : 0.15}, ${dot.coordinateDir ?? 'DOWN'}, ${Number.isFinite(dot.coordinateSpacing) ? dot.coordinateSpacing : 0.15}, ${Math.max(0, Math.min(6, Math.trunc(dot.coordinatePrecision ?? 2)))}${usesT ? ', param' : ''})\n`;
   return s;
+}
+
+/** True when the dot's live label is on and its template shows `{t}` (the curve parameter). */
+export function graphDotShowsParameter(item: GraphDotItem): boolean {
+  const dot = item.dot;
+  return !!dot.showCoordinates && !!dot.valueTemplate?.trim() && templateUsesParameter(dot.valueTemplate);
 }
 
 /**
@@ -794,13 +928,27 @@ export function generateGraphDotDef(
  * are drawn from the cached digit glyphs in the updater (no TeX while playing). `{slope}` uses the
  * plot's Python expression with the same step and domain clamp as the preview.
  */
+/**
+ * The dot's name for an export error: quoted on one line (stage 2's `quoteOneLine`), so a label
+ * with a newline or quote cannot break the `# EXPORT ERROR:` comment it ends up in.
+ */
+function graphDotErrorName(item: GraphDotItem): string {
+  return quoteOneLine(item.label || item.id);
+}
+
 function graphDotValueTextDef(item: GraphDotItem, dVar: string, pad: string, itemsMap: ReadonlyMap<ItemId, SceneItem>): string {
   const dot = item.dot;
   const fontSize = Number.isFinite(dot.coordinateFontSize) ? dot.coordinateFontSize! : 18;
   const color = manimColor(dot.coordinateColor ?? '#e2e8f0');
   const { parts, unknown } = parseLiveValueTemplate(dot.valueTemplate ?? '');
   if (unknown.length) {
-    throw new Error(`Graph dot "${item.label || item.id}": live value template has {${unknown[0]}}; use {x}, {y} or {slope}.`);
+    throw new Error(`Graph dot ${graphDotErrorName(item)}: live value template has {${unknown[0]}}; use {x}, {y}, {slope} or {t}.`);
+  }
+  if (templateUsesParameter(dot.valueTemplate) && (dot.attachment?.kind ?? 'free') !== 'parametric') {
+    throw new Error(
+      `Graph dot ${graphDotErrorName(item)}: {t} shows the curve parameter, so the dot must be attached to a parametric curve. ` +
+        'Attach it to a parametric curve, or use {x} instead of {t} in the live value template.',
+    );
   }
   const pyParts = parts.flatMap((part) => {
     if (part.kind === 'value') return [JSON.stringify(part.key)];
@@ -810,7 +958,7 @@ function graphDotValueTextDef(item: GraphDotItem, dVar: string, pad: string, ite
   let slope = 'None';
   if (templateUsesSlope(dot.valueTemplate)) {
     const src = dotFunctionPlot(item, itemsMap);
-    if (src.error != null) throw new Error(`Graph dot "${item.label || item.id}": {slope} needs a function plot. ${src.error}`);
+    if (src.error != null) throw new Error(`Graph dot ${graphDotErrorName(item)}: {slope} needs a function plot. ${src.error}`);
     const [lo, hi] = src.domain;
     const h = Math.max(1e-9, (hi - lo) * PLOT_SLOPE_STEP).toExponential(6);
     const f = `(lambda x: (${(src.plot.fn.pyExpr || 'x').replace(/\s+/g, ' ')}))`;
@@ -833,9 +981,11 @@ export function generateGraphDotSnapToAxes(
   const dVar = overlayDotVar(axVar, item.id);
   const dot = item.dot;
   const resolved = resolveAttachedGraphDot(item, items);
-  if (resolved.error) throw new Error(`Graph dot "${item.label || item.id}": ${resolved.error}`);
+  if (resolved.error) throw new Error(`Graph dot ${graphDotErrorName(item)}: ${resolved.error}`);
   const point = resolved.point;
-  let s = `${pad}${dVar}_update((${point.x}, ${point.y}))\n`;
+  // `{t}`: the resolved attachment t (validated in the def as a parametric attachment).
+  const t = graphDotShowsParameter(item) && resolved.parameterKind === 't' ? resolved.parameter : undefined;
+  let s = `${pad}${dVar}_update((${point.x}, ${point.y})${t != null ? `, ${t}` : ''})\n`;
   const trace = effectiveTrace(dot);
   if (trace) {
     // Records the dot's centre every frame from now on; before the dot moves it is a single point.
@@ -951,17 +1101,19 @@ export function graphDotAnnotationHelperSource(indent = 0, includeCoordinates = 
       `${q}group._graph_parts = parts\n`+
       `${q}group._graph_slope = slope\n`+
       `${q}return group\n`+
-      `${p}def _graph_value_texts(coord, x, y, precision):\n`+
-      `${q}values = {"x": x, "y": y}\n`+
+      // `param` is the curve parameter for `{t}` (None when the dot has none, shown as "?").
+      `${p}def _graph_value_texts(coord, x, y, precision, param=None):\n`+
+      `${q}values = {"x": x, "y": y, "t": float("nan") if param is None else param}\n`+
       `${q}if coord._graph_slope is not None: values["slope"] = coord._graph_slope(x)\n`+
       `${q}return [(_graph_fixed(values[part], precision) if np.isfinite(values[part]) else "?") if isinstance(part, str) else part for part in coord._graph_parts]\n`;
   }
+  // `param` is the curve parameter for a `{t}` label (only the coordinate variant uses it).
   source +=
-    `${p}def _graph_update_dot(dot, point, label, coord, guide_v, guide_h, axes, label_dir, label_gap, coord_dir, coord_gap, precision):\n`+
+    `${p}def _graph_update_dot(dot, point, label, coord, guide_v, guide_h, axes, label_dir, label_gap, coord_dir, coord_gap, precision, param=None):\n`+
     `${q}dot.move_to(axes.coords_to_point(point[0], point[1]))\n`+
     `${q}if label is not None: label.next_to(dot, label_dir, buff=label_gap)\n`;
   if (includeCoordinates) {
-    source += `${q}if coord is not None: _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision)\n`;
+    source += `${q}if coord is not None: _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision, param)\n`;
   }
   source += `${q}if guide_v is not None:\n`+
     `${q}    x, y = point; xmin, xmax = axes.x_range[:2]; ymin, ymax = axes.y_range[:2]\n`+
@@ -974,11 +1126,11 @@ export function graphDotAnnotationHelperSource(indent = 0, includeCoordinates = 
     `${q}    if np.linalg.norm(h_end - h_start) <= 1e-8: guide_h.set_opacity(0)\n`+
     `${q}    else: guide_h.put_start_and_end_on(h_start, h_end); guide_h.set_opacity(1)\n`;
   if (includeCoordinates) {
-    source += `${p}def _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision):\n`+
+    source += `${p}def _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision, param=None):\n`+
       `${q}x = 0.0 if point[0] == 0 else point[0]\n`+
       `${q}y = 0.0 if point[1] == 0 else point[1]\n`+
       `${q}if getattr(coord, "_graph_parts", None) is not None:\n`+
-      `${q}    texts = _graph_value_texts(coord, x, y, precision)\n`+
+      `${q}    texts = _graph_value_texts(coord, x, y, precision, param)\n`+
       `${q}    key = tuple(t if isinstance(t, str) else id(t) for t in texts)\n`+
       `${q}    if coord._graph_text != key:\n`+
       `${q}        scale = coord._graph_font_size / 18.0\n`+
@@ -1111,6 +1263,26 @@ export function generateGraphFieldDef(
   s += `${inner}colors=${colorsPy},\n`;
   s += `${pad})\n`;
   s += `${pad}${vfVar}.fit_to_coordinate_system(${axVar})\n`;
+  if (item.fieldMode !== 'slope' && item.directionOnly === true) {
+    // Equal-length arrows (`graphFieldArrowDelta`): after fitting, rebuild each arrow from its
+    // sampled start along the displayed (axis-scaled) direction of the raw field, with one
+    // length for the whole field. Zero or undefined vectors are dropped (no stray arrowhead).
+    // Colours keep the raw magnitude (copied from the fitted arrow); streams use the raw field.
+    const len = graphFieldArrowLength(axes.scaleX, axes.scaleY);
+    const eps = GRAPH_FIELD_ZERO_VECTOR;
+    s += `${pad}_kept = []\n`;
+    s += `${pad}for _a in list(${vfVar}.submobjects):\n`;
+    s += `${inner}_s = _a.get_start()\n`;
+    s += `${inner}_gx, _gy = ${axVar}.point_to_coords(_s)[:2]\n`;
+    s += `${inner}_v = np.array(${fieldFn}(np.array([_gx, _gy, 0.0])), dtype=float)\n`;
+    s += `${inner}_d = ${axVar}.coords_to_point(_gx + _v[0], _gy + _v[1]) - ${axVar}.coords_to_point(_gx, _gy)\n`;
+    s += `${inner}_n = float(np.linalg.norm(_d[:2]))\n`;
+    s += `${inner}if not (np.all(np.isfinite(_v[:2])) and np.isfinite(_n) and _n > ${eps} and float(np.linalg.norm(_v[:2])) > ${eps}):\n`;
+    s += `${innerDef}continue\n`;
+    s += `${inner}_kept.append(Arrow(_s, _s + _d * (${len.toFixed(6)} / _n), buff=0, color=_a.get_color()))\n`;
+    s += `${pad}${vfVar}.remove(*${vfVar}.submobjects)\n`;
+    s += `${pad}${vfVar}.add(*_kept)\n`;
+  }
   const arrowSw = Math.max(
     0,
     item.arrowStrokeWidth ?? DEFAULT_FIELD_ARROW_STROKE_WIDTH,

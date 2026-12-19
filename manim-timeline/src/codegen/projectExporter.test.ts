@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSceneDefaults, createAxes, createCameraMove, createFrame, createGraphDotItem, createTextLine } from '@/store/factories';
+import { defaultSceneDefaults, createAxes, createCameraMove, createFrame, createGraphCurve, createGraphDotItem, createGraphFunctionSeries, createTextLine } from '@/store/factories';
 import { exportMultiSceneCombinedPython, combineMultiScenePythonExports } from '@/codegen/projectExporter';
 import { exportManimCode } from '@/codegen/manimExporter';
 
@@ -23,6 +23,58 @@ describe('projectExporter', () => {
     expect(code).toContain('dot_coordinates_update');
     expect(code).toContain('dot_label_update');
   });
+  it('merges helper variants whole, in either scene order: plain dot, {t} dot and an index-label series', () => {
+    const plainScene = () => {
+      const d = { ...defaultSceneDefaults(), sceneName: 'PlainDotScene' };
+      const a = createAxes(d, 0); a.id = 'axes_plain';
+      const dot = createGraphDotItem(a.id); dot.id = 'dot_plain'; dot.dot.label = 'A';
+      return { defaults: d, items: [a, dot] };
+    };
+    const seriesScene = () => {
+      const d = { ...defaultSceneDefaults(), sceneName: 'SeriesScene' };
+      const a = createAxes(d, 0); a.id = 'axes_series';
+      const s = createGraphFunctionSeries(a.id, 0); s.id = 'series'; s.showIndexLabel = true;
+      return { defaults: d, items: [a, s] };
+    };
+    const paramScene = () => {
+      const d = { ...defaultSceneDefaults(), sceneName: 'ParamScene' };
+      const a = createAxes(d, 0); a.id = 'axes_param';
+      const c = createGraphCurve(a.id, 0); c.id = 'curve_param';
+      const dot = createGraphDotItem(a.id); dot.id = 'dot_param';
+      dot.dot.showCoordinates = true; dot.dot.valueTemplate = 't = {t}';
+      dot.dot.attachment = { kind: 'parametric', graphCurveId: c.id, t: 0.5 };
+      return { defaults: d, items: [a, c, dot] };
+    };
+    const once = (code: string, re: RegExp) => expect(code.match(re), String(re)).toHaveLength(1);
+    const orders = [
+      [plainScene(), seriesScene(), paramScene()],
+      [seriesScene(), paramScene(), plainScene()],
+      [paramScene(), plainScene(), seriesScene()],
+      [seriesScene()],
+    ];
+    for (const scenes of orders) {
+      const code = exportMultiSceneCombinedPython(scenes);
+      expect(code).not.toContain('EXPORT ERROR');
+      once(code, /^def _fs_index_switch\(/gm);
+      if (scenes.length === 1) {
+        // The label brings its own prebuilt text: a series-only file needs no dot helpers.
+        expect(code).not.toContain('def _graph_update_dot(');
+        expect(code).not.toContain('def _graph_coordinate_glyphs(');
+        continue;
+      }
+      once(code, /^def _graph_update_dot\(/gm);
+      once(code, /^def _graph_coordinate_glyphs\(/gm);
+      once(code, /^def _graph_retire_glyphs\(/gm);
+      once(code, /^def _graph_value_texts\(/gm);
+      // The kept updater is the coordinate variant, its coordinate call inside the function.
+      expect(code).toContain('    if coord is not None: _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision, param)\n');
+      expect(code).not.toMatch(/^if coord is not None/m);
+      // Every header line that is not top-level belongs to the block above it.
+      const head = code.slice(0, code.search(/^class /m));
+      expect(head).not.toMatch(/\n\n {4}\S/);
+    }
+  });
+
   it('combineMultiScenePythonExports deduplicates shared header lines and keeps each class', () => {
     const a = `from manim import *\nimport numpy as np\n\nclass FirstScene(Scene):\n    def construct(self):\n        pass\n`;
     const b = `from manim import *\nimport cv2\n\nclass SecondScene(Scene):\n    def construct(self):\n        pass\n`;

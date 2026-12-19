@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAxes, createFrame, createGraphDotItem, createGraphPlot, defaultSceneDefaults } from '@/store/factories';
+import { createAxes, createFrame, createGraphCurve, createGraphDotItem, createGraphPlot, defaultSceneDefaults } from '@/store/factories';
 import type { AxesItem, GraphDotItem, SceneItem } from '@/types/scene';
 import { exportManimCode } from './manimExporter';
 
@@ -56,8 +56,69 @@ describe('live value labels in export', () => {
   });
 
   it('reports unknown names and a slope without a plot', () => {
-    expect(code(scene('A = {area}'))).toMatch(/EXPORT ERROR: .*\{area\}; use \{x\}, \{y\} or \{slope\}/);
+    expect(code(scene('A = {area}'))).toMatch(/EXPORT ERROR: .*\{area\}; use \{x\}, \{y\}, \{slope\} or \{t\}/);
     expect(code(scene('{slope}', false))).toMatch(/EXPORT ERROR: .*\{slope\} needs a function plot/);
+  });
+
+  describe('{t} (curve parameter)', () => {
+    // Curve (2t, t^2) at t = 0.5 sits at (1, 0.25): t, x and y all differ.
+    function curveScene(template: string, t = 0.5): SceneItem[] {
+      const axes = { ...createAxes(defaultSceneDefaults()), id: 'ax', startTime: 0, duration: 1, xRange: [-2, 2, 1], yRange: [-1, 4, 1] } as SceneItem;
+      const curve = createGraphCurve('ax', 1);
+      curve.id = 'c';
+      curve.curve = { ...curve.curve, jsXExpr: '2*t', jsYExpr: 't*t', pyXExpr: '2*t', pyYExpr: 't**2' };
+      curve.tDomain = [-1, 1];
+      const dot: GraphDotItem = createGraphDotItem('ax', 2);
+      dot.id = 'd';
+      dot.dot = { ...dot.dot, showCoordinates: true, coordinatePrecision: 2, valueTemplate: template, attachment: { kind: 'parametric', graphCurveId: 'c', t } };
+      return [axes, curve, dot];
+    }
+
+    it('passes the stationary parameter separately from the point', () => {
+      const py = code(curveScene('t = {t}'));
+      expect(py).not.toContain('EXPORT ERROR');
+      expect(py).toMatch(/_coord = _graph_value_text\(18, ManimColor\("#e2e8f0"\), \[HebrewMathLine\("\$t =\$", [^\n]*\), "t"\], None\)/);
+      expect(py).toMatch(/axes_\w+_dot_d_update = lambda point, param=None: _graph_update_dot\([^\n]*, 2, param\)\n/);
+      expect(py).toMatch(/axes_\w+_dot_d_update\(\(1, 0\.25\), 0\.5\)\n/);
+      expect(py).toContain('def _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision, param=None):');
+      expect(py).toContain('texts = _graph_value_texts(coord, x, y, precision, param)');
+      expect(py).toContain('if coord is not None: _graph_update_coordinate(coord, point, dot, coord_dir, coord_gap, precision, param)');
+    });
+
+    it('handles a negative parameter and {t} repeated next to {x}', () => {
+      const py = code(curveScene('t = {t}, x = {x}, {t}', -0.5));
+      expect(py).not.toContain('EXPORT ERROR');
+      expect(py).toMatch(/, "t", [^\n]*"x", [^\n]*"t"\], None\)/);
+      expect(py).toMatch(/axes_\w+_dot_d_update\(\(-1, 0\.25\), -0\.5\)\n/);
+    });
+
+    it('rejects {t} on a dot that is not on a parametric curve', () => {
+      expect(code(scene('t = {t}'))).toMatch(/EXPORT ERROR: .*\{t\} shows the curve parameter, so the dot must be attached to a parametric curve/);
+      expect(code(scene('t = {t}', false))).toMatch(/EXPORT ERROR: .*attached to a parametric curve/);
+    });
+
+    it('escapes the dot name onto one line in its error messages', () => {
+      const name = 'P\n"one" # two';
+      const escaped = String.raw`"P\n\"one\" # two"`;
+      const named = (items: SceneItem[]) => items.map((it) => (it.kind === 'graphDot' ? { ...it, label: name } : it));
+      for (const [items, rest] of [
+        [named(scene('t = {t}')), ': {t} shows the curve parameter'],
+        [named(scene('A = {area}')), ': live value template has {area}'],
+        [named(scene('{slope}', false)), ': {slope} needs a function plot'],
+      ] as const) {
+        const py = code([...items]);
+        const line = py.split('\n').find((l) => l.includes('EXPORT ERROR'));
+        expect(line, rest).toContain(`Graph dot ${escaped}${rest}`);
+        // Nothing of the name leaks onto a following line.
+        expect(py).not.toMatch(/^"one"/m);
+      }
+    });
+
+    it('leaves dots without {t} on the one-argument updater', () => {
+      const py = code(scene('f(x) = {y}'));
+      expect(py).toMatch(/_dot_d_update = lambda point: _graph_update_dot\([^\n]*, 1\)\n/);
+      expect(py).toMatch(/_dot_d_update\(\(1, 1\)\)\n/);
+    });
   });
 
   it('sits the period and comma on the digit baseline at any font size, from the cached glyphs only', () => {

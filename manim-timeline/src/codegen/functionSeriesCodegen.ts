@@ -1,5 +1,6 @@
 import type {
   AudioTrackItem,
+  AxesItem,
   FunctionLineStyle,
   GraphFunctionSeriesItem,
   ItemId,
@@ -8,13 +9,25 @@ import type {
 import { pySoundCall } from './audioClipCodegen';
 import {
   functionSeriesIndices,
+  isVisibleAtSceneStartItem,
   resolveFunctionSeriesDisplayMode,
   resolveFunctionSeriesN,
 } from '@/types/scene';
 import {
+  functionSeriesHasIndexLabel,
+  functionSeriesIndexLabelVar,
   manimColor,
   pythonOverlaySuffix,
 } from './graphCodegen';
+import {
+  FUNCTION_SERIES_INDEX_LABEL_COLOR,
+  FUNCTION_SERIES_INDEX_LABEL_FONT_SIZE,
+  FUNCTION_SERIES_INDEX_LABEL_INSET,
+  functionSeriesIndexLabelAnchor,
+  functionSeriesIndexLabelText,
+} from '@/lib/functionSeriesPreview';
+import { liveTemplateTexSource } from '@/lib/graphLiveValue';
+import { pythonStringLiteral } from './texUtils';
 import {
   type BoundAudioTailOpts,
   appendAudioTailAfterLeafPlayback,
@@ -110,8 +123,110 @@ export function functionSeriesRevealTransformSource(indent = 0): string {
     `${pad}    def begin(self):\n` +
     `${pad}        self.target_mobject.set_stroke(opacity=1)\n` +
     `${pad}        super().begin()\n` +
-    `${pad}        self.target_mobject.set_stroke(opacity=0)\n`
+    `${pad}        self.target_mobject.set_stroke(opacity=0)\n` +
+    `\n\n` +
+    `${pad}class ${FS_REVEAL_CREATE_CLASS_NAME}(Create):\n` +
+    `${pad}    """Create for the first curve of a replacement-mode graphFunctionSeries.\n` +
+    `${pad}\n` +
+    `${pad}    The first curve is the source of the later morphs, so a cluster puts it on\n` +
+    `${pad}    the scene when the cluster starts, before its own Create. It is pre-hidden\n` +
+    `${pad}    with stroke_opacity=0 at def time; begin() shows its stroke again just\n` +
+    `${pad}    before drawing it.\n` +
+    `${pad}    """\n` +
+    `${pad}    def begin(self):\n` +
+    `${pad}        self.mobject.set_stroke(opacity=1)\n` +
+    `${pad}        super().begin()\n`
   );
+}
+
+/** `Create` that first shows a stroke-hidden first curve (see {@link functionSeriesRevealTransformSource}). */
+export const FS_REVEAL_CREATE_CLASS_NAME = '_FSRevealCreate';
+
+/**
+ * A replacement series that plays and morphs (two or more curves) hides its first curve's stroke
+ * at def time and draws it with `_FSRevealCreate`: the morphs make that curve part of a cluster's
+ * mobjects from the cluster's start, so otherwise it shows fully during a lead-in, then vanishes
+ * and redraws. A scene-start series never plays, so it keeps its first curve visible.
+ */
+function hidesFirstCurveUntilDrawn(item: GraphFunctionSeriesItem): boolean {
+  return item.mode === 'replacement' && functionSeriesIndices(item).length >= 2 && !isVisibleAtSceneStartItem(item);
+}
+
+/** True when any function series in `items` shows its index label (needs `_fs_index_switch`). */
+export function anyFunctionSeriesIndexLabel(items: readonly SceneItem[]): boolean {
+  return items.some((it) => it.kind === 'graphFunctionSeries' && functionSeriesHasIndexLabel(it));
+}
+
+export const FS_INDEX_SWITCH_FN = '_fs_index_switch';
+
+/**
+ * Module-scope helper (a function, so multi-scene header merging keeps one copy): a zero-cost
+ * companion animation for one function-series step inside a concurrent `Succession`. It does
+ * nothing while playing; when the step begins (branch-local, not when the Succession is built)
+ * it shows index `n` on the series' label. Same run time as its step, so it adds no time.
+ */
+export function functionSeriesIndexSwitchSource(indent = 0): string {
+  const p = ' '.repeat(indent);
+  const q = ' '.repeat(indent + 4);
+  return (
+    `${p}def ${FS_INDEX_SWITCH_FN}(label, setter, n, run_time):\n` +
+    `${q}anim = Animation(label, run_time=run_time)\n` +
+    `${q}start = anim.begin\n` +
+    `${q}def begin():\n` +
+    `${q}    setter(n)\n` +
+    `${q}    start()\n` +
+    `${q}anim.begin = begin\n` +
+    `${q}return anim\n`
+  );
+}
+
+/**
+ * The series' `n = k` label: one `VGroup` outside the curve group. Every index's whole text
+ * (`$n = -1$`, `$n = 0$`, ...) is typeset by TeX as one `HebrewMathLine` here, in the def, so the
+ * sign and digits share the formula's font and spacing and nothing is built while playing.
+ * `<label>_set(n)` empties the shown copy (a play keeps drawing the family it started with) and
+ * swaps in a copy of index n's text with its top-right ink edge `FUNCTION_SERIES_INDEX_LABEL_INSET`
+ * inside the axes domain's top-right corner, read from the axes when called (so after the frame
+ * shift it uses the shifted axes), and keeps the label's z-index on the new text.
+ */
+function functionSeriesIndexLabelDef(
+  item: GraphFunctionSeriesItem,
+  axVar: string,
+  axes: Pick<AxesItem, 'xRange' | 'yRange'>,
+  pad: string,
+): string {
+  const inner = `${pad}    `;
+  const lbl = functionSeriesIndexLabelVar(axVar, item.id);
+  const size = FUNCTION_SERIES_INDEX_LABEL_FONT_SIZE;
+  const color = manimColor(FUNCTION_SERIES_INDEX_LABEL_COLOR);
+  const inset = FUNCTION_SERIES_INDEX_LABEL_INSET;
+  const corner = functionSeriesIndexLabelAnchor(axes);
+  let s = `${pad}${lbl} = VGroup()\n`;
+  s += `${pad}${lbl}_texts = {\n`;
+  for (const n of functionSeriesIndices(item)) {
+    const tex = liveTemplateTexSource(functionSeriesIndexLabelText(n)) ?? `$n = ${n}$`;
+    s += `${inner}${n}: HebrewMathLine(${pythonStringLiteral(tex)}, font_size=${size}, color=${color}, hebrew_font="Alef"),\n`;
+  }
+  s += `${pad}}\n`;
+  s += `${pad}def ${lbl}_set(n):\n`;
+  s += `${inner}for _old in ${lbl}.family_members_with_points():\n`;
+  s += `${inner}    _old.clear_points()\n`;
+  s += `${inner}${lbl}.remove(*${lbl}.submobjects)\n`;
+  s += `${inner}_text = ${lbl}_texts[n].copy()\n`;
+  s += `${inner}_text.move_to(${axVar}.coords_to_point(${corner.x}, ${corner.y}) + np.array([${-inset}, ${-inset}, 0.0]), aligned_edge=UR)\n`;
+  s += `${inner}${lbl}.add(_text)\n`;
+  s += `${inner}${lbl}.set_z_index(${lbl}.z_index)\n`;
+  return s;
+}
+
+/**
+ * The index a scene-start series shows (it does not play): the last n for accumulation (all
+ * curves are drawn), the first for replacement (only the first curve is on screen).
+ */
+function staticSeriesIndex(item: GraphFunctionSeriesItem): number | null {
+  const list = functionSeriesIndices(item);
+  if (list.length === 0) return null;
+  return item.mode === 'accumulation' ? list[list.length - 1]! : list[0]!;
 }
 
 /** Python function name that builds a single curve for integer n. */
@@ -158,6 +273,8 @@ export function generateGraphFunctionSeriesDef(
   item: GraphFunctionSeriesItem,
   axVar: string,
   indent: number,
+  /** The series' axes; needed only for the index label's corner. */
+  axes?: Pick<AxesItem, 'xRange' | 'yRange'>,
 ): string {
   const pad = ' '.repeat(indent);
   const inner = ' '.repeat(indent + 4);
@@ -234,8 +351,12 @@ export function generateGraphFunctionSeriesDef(
   // `set_opacity(0)` would interact oddly once the reveal path re-raises
   // opacity — `set_opacity(1)` also lifts fill and would render the curve
   // as a filled area under the graph.
+  //
+  // The first curve is hidden the same way until its own `_FSRevealCreate` begins (it is the
+  // morphs' source, so a cluster has it on the scene from the cluster's start); see
+  // `hidesFirstCurveUntilDrawn`.
   if (item.mode === 'replacement' && list.length > 1) {
-    for (let i = 1; i < list.length; i++) {
+    for (let i = hidesFirstCurveUntilDrawn(item) ? 0 : 1; i < list.length; i++) {
       const n = list[i]!;
       const cvar = functionSeriesCurveVar(axVar, item.id, n);
       s += `${pad}${cvar}.set_stroke(opacity=0)\n`;
@@ -252,6 +373,14 @@ export function generateGraphFunctionSeriesDef(
   // Suppress unused warnings if no indices (empty invalid series — export blocks this anyway).
   if (list.length === 0) {
     s += `${pad}_ = ${builder}\n`;
+  }
+
+  // Optional `n = k` label. A scene-start series never plays, so it shows its index from the
+  // start (added with the series in `generateSceneStartStaticAdds`); otherwise the playback sets it.
+  if (axes && functionSeriesHasIndexLabel(item)) {
+    s += functionSeriesIndexLabelDef(item, axVar, axes, pad);
+    const n = isVisibleAtSceneStartItem(item) ? staticSeriesIndex(item) : null;
+    if (n != null) s += `${pad}${functionSeriesIndexLabelVar(axVar, item.id)}_set(${n})\n`;
   }
 
   // Unused helper: silence the wrapLineStyleExpr import warning in typecheck.
@@ -284,11 +413,21 @@ export function generateGraphFunctionSeriesPlay(
     s += `${pad}${pySoundCall(recorded.track)}\n`;
   }
 
+  // Index label: zero-time statements just before each step's play (the preview switches when
+  // the step starts), so it adds no seconds to the timeline.
+  const lbl = functionSeriesHasIndexLabel(item) ? functionSeriesIndexLabelVar(axVar, item.id) : null;
+  const showIndex = (n: number, idx: number) => {
+    if (!lbl) return;
+    s += `${pad}${lbl}_set(${n})\n`;
+    if (idx === 0) s += `${pad}self.add(${lbl})\n`;
+  };
+
   if (item.mode === 'accumulation') {
     list.forEach((n, idx) => {
       const r = resolveFunctionSeriesN(item, n);
       const rt = Math.max(0.01, r.animDuration).toFixed(6);
       const cvar = functionSeriesCurveVar(axVar, item.id, n);
+      showIndex(n, idx);
       s += `${pad}self.play(Create(${cvar}), run_time=${rt})\n`;
       const isLast = idx === list.length - 1;
       if (!isLast && r.waitAfter > 1e-6) {
@@ -303,12 +442,14 @@ export function generateGraphFunctionSeriesPlay(
     // where intermediate curves linger visibly until the end of the outer
     // `self.play(...)`. See {@link functionSeriesRevealTransformSource}.
     const firstVar = functionSeriesCurveVar(axVar, item.id, list[0]!);
+    const firstCreate = hidesFirstCurveUntilDrawn(item) ? FS_REVEAL_CREATE_CLASS_NAME : 'Create';
     list.forEach((n, idx) => {
       const r = resolveFunctionSeriesN(item, n);
       const rt = Math.max(0.01, r.animDuration).toFixed(6);
       const cvar = functionSeriesCurveVar(axVar, item.id, n);
+      showIndex(n, idx);
       if (idx === 0) {
-        s += `${pad}self.play(Create(${cvar}), run_time=${rt})\n`;
+        s += `${pad}self.play(${firstCreate}(${cvar}), run_time=${rt})\n`;
       } else {
         s += `${pad}self.play(${FS_REVEAL_TRANSFORM_CLASS_NAME}(${firstVar}, ${cvar}), run_time=${rt})\n`;
       }
@@ -351,16 +492,23 @@ export function functionSeriesConcurrentBranch(
   // leaving their source curves visible for the rest of the cluster.
   const firstVar =
     list.length > 0 ? functionSeriesCurveVar(axVar, item.id, list[0]!) : '';
+  // Index label: each step runs alongside an equally long switch that sets `n` when the step
+  // begins (`AnimationGroup` takes its children's run time, so no seconds are added).
+  const lbl = functionSeriesHasIndexLabel(item) ? functionSeriesIndexLabelVar(axVar, item.id) : null;
+  // The first curve of a morphing replacement series is stroke-hidden until its Create begins:
+  // the morphs put it in the cluster's mobjects, which are on the scene during the lead-in.
+  const firstCreate = hidesFirstCurveUntilDrawn(item) ? FS_REVEAL_CREATE_CLASS_NAME : 'Create';
   list.forEach((n, idx) => {
     const r = resolveFunctionSeriesN(item, n);
     const rt = Math.max(0.01, r.animDuration).toFixed(6);
     const cvar = functionSeriesCurveVar(axVar, item.id, n);
-    if (item.mode === 'accumulation' || idx === 0) {
-      parts.push(`Create(${cvar}, run_time=${rt})`);
+    const step = item.mode === 'accumulation' || idx === 0
+      ? `${idx === 0 ? firstCreate : 'Create'}(${cvar}, run_time=${rt})`
+      : `${FS_REVEAL_TRANSFORM_CLASS_NAME}(${firstVar}, ${cvar}, run_time=${rt})`;
+    if (lbl) {
+      parts.push(`AnimationGroup(${step}, ${FS_INDEX_SWITCH_FN}(${lbl}, ${lbl}_set, ${n}, ${rt}))`);
     } else {
-      parts.push(
-        `${FS_REVEAL_TRANSFORM_CLASS_NAME}(${firstVar}, ${cvar}, run_time=${rt})`,
-      );
+      parts.push(step);
     }
     const isLast = idx === list.length - 1;
     if (!isLast && r.waitAfter > 1e-6) {

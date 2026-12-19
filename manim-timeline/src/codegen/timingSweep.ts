@@ -14,6 +14,7 @@ import {
   createTextLine, defaultSceneDefaults,
 } from '@/store/factories';
 import { clipAnimationWindow } from '@/lib/clipWindows';
+import { functionSeriesTotalDuration } from '@/types/scene';
 import { exportManimCode } from './manimExporter';
 import { flattenExportLeaves } from './flattenExport';
 import { overlayAreaVar, overlayCurveVar, overlayDotVar, overlayPlotVar, pythonOverlaySuffix } from './graphCodegen';
@@ -166,8 +167,44 @@ function narrationScene(): TimingSweepScene {
   };
 }
 
+/**
+ * Proof-scene graph options: one-rail axes without ticks, a `{t}` label on a following dot,
+ * equal-length field arrows, and `n = k` series labels played alone and inside a cluster.
+ */
+function proofOptionsScene(): TimingSweepScene {
+  const home = createFrame(0, 0, 'Home');
+  const axes = createAxes(defaults, 0); axes.id = 'pax'; axes.duration = 1.1; axes.x = -3;
+  axes.axisVisibility = 'x'; axes.xTicks = false; axes.xTip = true; axes.scaleY = 0.5;
+  const curve = createGraphCurve(axes.id, 1.5); curve.id = 'pcurve'; curve.duration = 0.9;
+  curve.curve = { ...curve.curve, jsXExpr: 't', jsYExpr: 't*t/4', pyXExpr: 't', pyYExpr: 't**2/4' };
+  curve.tDomain = [-2, 2];
+  const dot = createGraphDotItem(axes.id, 3.0); dot.id = 'pdot'; dot.duration = 0.7;
+  dot.dot.showCoordinates = true; dot.dot.valueTemplate = 't = {t}';
+  dot.dot.attachment = { kind: 'parametric', graphCurveId: curve.id, t: -1 };
+  const follow = createTargetAnimation('graphFollow', [dot.id], 4.2, 1.0); follow.id = 'pfollow';
+  follow.targets[0]!.targetT = 1.5;
+  const field = createGraphFieldItem(axes.id, 5.8); field.id = 'pfield'; field.duration = 1.2;
+  field.directionOnly = true; field.streamPoints = [createGraphStreamPoint()];
+  // Played on its own: the label switches by zero-time statements between the steps.
+  const series = createGraphFunctionSeries(axes.id, 7.6); series.id = 'pseries'; series.showIndexLabel = true;
+  series.duration = functionSeriesTotalDuration(series);
+  const seriesEnd = series.startTime + series.duration;
+  // Inside a cluster (0.4 s lead-in behind a text line): switches ride along each step.
+  const series2 = createGraphFunctionSeries(axes.id, seriesEnd + 1.0); series2.id = 'pseries2';
+  series2.showIndexLabel = true; series2.mode = 'replacement'; series2.nMin = -1; series2.nMax = 1;
+  series2.duration = functionSeriesTotalDuration(series2);
+  const series2End = series2.startTime + series2.duration;
+  const text = line('ptext', seriesEnd + 0.6, series2End - seriesEnd, 2.5);
+  const exit = createExitAnimation([series.id, series2.id], series2End + 0.5, 0.6); exit.id = 'pexit';
+  return {
+    name: 'SweepProof',
+    items: [axes, curve, dot, follow, field, series, series2, text, exit],
+    audioItems: [], frames: [home], startFrameId: home.id,
+  };
+}
+
 export function timingSweepScenes(): TimingSweepScene[] {
-  return [sequentialScene(), overlappingScene(), narrationScene()];
+  return [sequentialScene(), overlappingScene(), narrationScene(), proofOptionsScene()];
 }
 
 /** Python variable names per item, mirroring the exporter's naming. */

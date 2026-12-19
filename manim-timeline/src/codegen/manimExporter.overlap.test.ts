@@ -97,6 +97,37 @@ describe('exportManimCode concurrent overlap (composable leaves)', () => {
     expect(code.match(/UpdateFromAlphaFunc\(axes_1_dot_chain_t_dot_guide_h, lambda _mob, alpha: None/g)).toHaveLength(2);
   });
 
+  it('chains {t}-labelled parametric graphFollow clips with the same waits and the parameter passed through', () => {
+    const defaults = defaultSceneDefaults();
+    const axes = createAxes(defaults, 0); axes.id = 'chain_tt_axes'; axes.visibleAtSceneStart = true;
+    const curve = createGraphCurve(axes.id, 0); curve.id = 'chain_tt_curve'; curve.visibleAtSceneStart = true;
+    curve.curve = { ...curve.curve, jsXExpr: 't', jsYExpr: 't*t', pyXExpr: 't', pyYExpr: 't**2' };
+    const dot = createGraphDotItem(axes.id, 0); dot.id = 'chain_tt_dot'; dot.visibleAtSceneStart = true;
+    dot.dot.label = 'P'; dot.dot.showCoordinates = true; dot.dot.showProjectionGuides = true;
+    dot.dot.valueTemplate = 't = {t}';
+    dot.dot.attachment = { kind: 'parametric', graphCurveId: curve.id, t: 0.5 };
+    const first = { ...createTargetAnimation('graphFollow', [dot.id], 1, 1), id: 'chain_tt_first' };
+    first.targets[0]!.targetT = 1.5;
+    const second = { ...createTargetAnimation('graphFollow', [dot.id], 3, 1), id: 'chain_tt_second' };
+    second.targets[0]!.targetT = 2.5;
+    const next = createTextLine(defaults, 5); next.id = 'chain_tt_end'; next.raw = 'end'; next.duration = 0.5;
+    const code = exportManimCode([axes, curve, dot, first, second, next], { fullFile: true, defaults });
+    expect(code).not.toContain('EXPORT ERROR');
+    const upd = 'axes_1_dot_chain_tt_dot_update';
+    expect(code).toContain(`${upd} = lambda point, param=None: _graph_update_dot(`);
+    expect(code).toContain(`${upd}((0.5, 0.25), 0.5)`);
+    // t is evaluated once per frame and drives both the point and the label.
+    expect(code).toContain(`lambda _mob, alpha: (lambda _t: ${upd}(((lambda t: `);
+    expect(code).toContain(', _t))(((0.5) + (((1.5) - (0.5)) * alpha)))');
+    expect(code).toContain(', _t))(((1.5) + (((2.5) - (1.5)) * alpha)))');
+    // Same two 1 s runs and absolute waits as the untemplated chain: the label adds no time.
+    expect(code.match(/run_time=1\.0000\)/g)).toHaveLength(2);
+    expect(code.match(/_wait_to\(self, [\d.]+\)/g)).toEqual([
+      '_wait_to(self, 1.0000)', '_wait_to(self, 3.0000)', '_wait_to(self, 5.0000)',
+    ]);
+    expect(code).toContain('values = {"x": x, "y": y, "t": float("nan") if param is None else param}');
+  });
+
   it('keeps delayed graphFollow, camera, and an overlapping leaf in one concurrent export', () => {
     const defaults = defaultSceneDefaults();
     const home = createFrame(0, 0, 'Home'); const right = createFrame(1, 0, 'Right');
@@ -1314,11 +1345,14 @@ describe('exportManimCode shared narration file', () => {
 });
 
 describe('exportManimCode graph field stream lines', () => {
-  function fieldScene(lineStart: number) {
+  function fieldScene(lineStart: number, directionOnly?: boolean, mode?: 'vector' | 'slope') {
     const defaults = defaultSceneDefaults();
     const axes = createAxes(defaults, 0); axes.id = 'field_axes'; axes.visibleAtSceneStart = true;
+    axes.scaleX = 2; axes.scaleY = 0.5;
     const field = createGraphFieldItem(axes.id, 0); field.id = 'field_f'; field.duration = 1.2;
     field.streamPoints = [createGraphStreamPoint()];
+    if (directionOnly !== undefined) field.directionOnly = directionOnly;
+    if (mode) field.fieldMode = mode;
     const line = createTextLine(defaults, lineStart); line.id = 'field_line'; line.raw = 'x'; line.segments = [seg('x')]; line.duration = 0.5;
     return exportManimCode([axes, field, line], { fullFile: true, defaults });
   }
@@ -1336,6 +1370,149 @@ describe('exportManimCode graph field stream lines', () => {
     expect(code).toMatch(/AnimationGroup\(Create\(axes_1_vf_\w+, run_time=1\.200000\), Create\(axes_1_streams_\w+, run_time=1\.200000\), lag_ratio=0, run_time=1\.200000\)/);
     // Hand timeline: field 0..1.2, line 0.6..1.1, so the cluster runs 1.2 s.
     expect(code).toContain('), run_time=1.2000)');
+  });
+
+  it('rebuilds equal-length arrows along the displayed direction when direction-only is on', () => {
+    const code = fieldScene(2, true);
+    // One length: 0.45 * sigmoid(1) * min(scaleX 2, scaleY 0.5) = 0.32897636 * 0.5 = 0.164488.
+    const body = [
+      'axes_1_vf_field_f.fit_to_coordinate_system(axes_1)',
+      '_kept = []',
+      'for _a in list(axes_1_vf_field_f.submobjects):',
+      '    _s = _a.get_start()',
+      '    _gx, _gy = axes_1.point_to_coords(_s)[:2]',
+      '    _v = np.array(axes_1_field_field_f(np.array([_gx, _gy, 0.0])), dtype=float)',
+      '    _d = axes_1.coords_to_point(_gx + _v[0], _gy + _v[1]) - axes_1.coords_to_point(_gx, _gy)',
+      '    _n = float(np.linalg.norm(_d[:2]))',
+      '    if not (np.all(np.isfinite(_v[:2])) and np.isfinite(_n) and _n > 1e-9 and float(np.linalg.norm(_v[:2])) > 1e-9):',
+      '        continue',
+      '    _kept.append(Arrow(_s, _s + _d * (0.164488 / _n), buff=0, color=_a.get_color()))',
+      'axes_1_vf_field_f.remove(*axes_1_vf_field_f.submobjects)',
+      'axes_1_vf_field_f.add(*_kept)',
+      'for _a in axes_1_vf_field_f.submobjects:',
+    ];
+    expect(code).toContain(body.map((l) => `        ${l}\n`).join(''));
+    // Streams still integrate the raw field, and the clip keeps its 1.2 s and the wait to 2.
+    expect(code).toContain('_p = axes_1_rk4_field_f(axes_1_field_field_f, _p, 0.05)');
+    const streams = (c: string) => c.slice(c.indexOf('def axes_1_rk4_field_f'), c.indexOf('# ========== 3'));
+    expect(streams(code)).toBe(streams(fieldScene(2, false)));
+    expect(code).toMatch(/self\.play\(AnimationGroup\(Create\(axes_1_vf_\w+\), Create\(axes_1_streams_\w+\), lag_ratio=0\), run_time=1\.2\)/);
+    expect(code).toContain('_wait_to(self, 2.0000)');
+    expect(fieldScene(0.6, true)).toContain('), run_time=1.2000)');
+  });
+
+  it('keeps magnitude arrows and slope fields unchanged', () => {
+    const plain = fieldScene(2);
+    expect(plain).not.toContain('_kept');
+    expect(fieldScene(2, false)).toBe(plain);
+    expect(fieldScene(2, true, 'slope')).toBe(fieldScene(2, false, 'slope'));
+    expect(fieldScene(2, true, 'slope')).not.toContain('_kept');
+  });
+});
+
+describe('exportManimCode function series index label', () => {
+  function seriesScene(start: number, opts: { label?: boolean; lineStart?: number; lineDur?: number; exitAt?: number; frame?: boolean; static?: boolean; mode?: 'accumulation' | 'replacement' } = {}) {
+    const defaults = defaultSceneDefaults();
+    const axes = createAxes(defaults, 0); axes.id = 'ser_axes'; axes.visibleAtSceneStart = true;
+    axes.xRange = [-2, 3, 1]; axes.yRange = [-1, 4, 1];
+    const series = createGraphFunctionSeries(axes.id, start); series.id = 'ser';
+    series.jsExpr = 'n * x'; series.pyExpr = 'n * x'; series.nMin = 1; series.nMax = 2; series.mode = opts.mode ?? 'accumulation';
+    series.defaults = { ...series.defaults, animDuration: 0.5, waitAfter: 0.25 };
+    series.perN = { '2': { animDuration: 0.75 } };
+    series.duration = 1.5; // 0.5 + 0.25 + 0.75, as the editor keeps it
+    series.showIndexLabel = opts.label ?? true;
+    if (opts.static) series.visibleAtSceneStart = true;
+    const items: SceneItem[] = [axes, series];
+    if (opts.lineStart != null) {
+      const line = createTextLine(defaults, opts.lineStart); line.id = 'ser_line'; line.raw = 'x'; line.segments = [seg('x')]; line.duration = opts.lineDur ?? 0.5;
+      items.push(line);
+    }
+    if (opts.exitAt != null) {
+      const exit = createExitAnimation([series.id], opts.exitAt, 0.5); exit.id = 'ser_exit';
+      items.push(exit);
+    }
+    if (opts.frame) {
+      const home = createFrame(0, 0, 'Home'); const right = createFrame(1, 0, 'Right');
+      axes.frameId = right.id;
+      return exportManimCode(items, { fullFile: true, defaults, frames: [home, right], startFrameId: home.id });
+    }
+    return exportManimCode(items, { fullFile: true, defaults });
+  }
+  const LBL = 'axes_1_fs_ser_idx';
+
+  it('plays 1 s in: switches before each step, absolute waits at 1 and 3', () => {
+    const code = seriesScene(1, { lineStart: 3 });
+    expect(code).not.toContain('EXPORT ERROR');
+    // Hand timeline: series 1..2.5 (n=1 1..1.5, wait, n=2 1.75..2.5), line at 3.
+    expect(code.match(/_wait_to\(self, [\d.]+\)/g)).toEqual(['_wait_to(self, 1.0000)', '_wait_to(self, 3.0000)']);
+    expect(code).toContain(
+      `        _wait_to(self, 1.0000)\n` +
+        `        ${LBL}_set(1)\n` +
+        `        self.add(${LBL})\n` +
+        '        self.play(Create(axes_1_fs_ser_n1), run_time=0.500000)\n' +
+        '        self.wait(0.2500)\n' +
+        `        ${LBL}_set(2)\n` +
+        '        self.play(Create(axes_1_fs_ser_n2), run_time=0.750000)\n' +
+        '        _wait_to(self, 3.0000)\n',
+    );
+    // The label brings its own prebuilt text: only the switch helper, no dot glyph helpers.
+    expect(code).not.toContain('def _graph_coordinate_glyphs(');
+    expect(code).not.toContain('def _graph_update_dot(');
+    expect(code).toContain('def _fs_index_switch(label, setter, n, run_time):');
+    expect(code.indexOf('def _fs_index_switch(')).toBeLessThan(code.indexOf('\nclass '));
+    // Half a step above its series, so the curve never covers it.
+    // The only overlay on these axes sits at the overlay base z 10 (as the field above), the label at 10.5.
+    expect(code).toContain('        axes_1_fs_ser.set_z_index(10.000000)\n');
+    expect(code).toContain(`        ${LBL}.set_z_index(10.500000)\n`);
+    // Same play/wait skeleton as the unlabelled series.
+    const plain = seriesScene(1, { lineStart: 3, label: false });
+    const timing = (c: string) => c.match(/^\s*(?:self\.play|self\.wait|_wait_to)\(.*$/gm);
+    expect(timing(code)).toEqual(timing(plain));
+    expect(plain).not.toContain('_idx');
+    expect(plain).not.toContain('_fs_index_switch');
+  });
+
+  it('keeps a 1 s lead-in in a cluster and ends it at 2.5 with no extra wait', () => {
+    const code = seriesScene(1, { lineStart: 0, lineDur: 2 });
+    expect(code).toContain(
+      `Succession(Wait(1.0000), AnimationGroup(Create(axes_1_fs_ser_n1, run_time=0.500000), _fs_index_switch(${LBL}, ${LBL}_set, 1, 0.500000)), Wait(0.2500), AnimationGroup(Create(axes_1_fs_ser_n2, run_time=0.750000), _fs_index_switch(${LBL}, ${LBL}_set, 2, 0.750000)))`,
+    );
+    expect(code).toContain('), run_time=2.5000)');
+    expect(code).not.toMatch(/_wait_to\(self, 2\.5000\)|self\.wait\(/);
+    // Not shown before its branch begins: never added or set up front.
+    expect(code).not.toContain(`self.add(${LBL})`);
+    expect(code).not.toMatch(new RegExp(`^\\s+${LBL}_set\\(`, 'm'));
+  });
+
+  it('keeps a replacement series\' first curve hidden through the cluster lead-in', () => {
+    const code = seriesScene(1, { lineStart: 0, lineDur: 2, mode: 'replacement' });
+    // The morph makes n1 part of the cluster from 0 s; it is stroke-hidden in the def and shown
+    // by _FSRevealCreate when its branch begins at 1 s.
+    expect(code).toContain('        axes_1_fs_ser_n1.set_stroke(opacity=0)\n');
+    expect(code).toContain(
+      `Succession(Wait(1.0000), AnimationGroup(_FSRevealCreate(axes_1_fs_ser_n1, run_time=0.500000), _fs_index_switch(${LBL}, ${LBL}_set, 1, 0.500000)), Wait(0.2500), AnimationGroup(_FSRevealTransform(axes_1_fs_ser_n1, axes_1_fs_ser_n2, run_time=0.750000), _fs_index_switch(${LBL}, ${LBL}_set, 2, 0.750000)))`,
+    );
+    expect(code).toContain('class _FSRevealCreate(Create):');
+    // Same cluster wall time as before: 1 + 0.5 + 0.25 + 0.75 = 2.5.
+    expect(code).toContain('), run_time=2.5000)');
+  });
+
+  it('exits with the series and shows a static series\' last index from the start', () => {
+    const exit = seriesScene(0, { exitAt: 3 });
+    expect(exit).toMatch(/FadeOut\(axes_1_fs_ser\)[^\n]*FadeOut\(axes_1_fs_ser_idx\)|FadeOut\(axes_1_fs_ser, axes_1_fs_ser_idx\)|axes_1_fs_ser, axes_1_fs_ser_idx/);
+    const stat = seriesScene(0, { static: true });
+    expect(stat).toContain(`${LBL}_set(2)\n`);
+    expect(stat).toContain(`self.add(${LBL})`);
+    expect(stat).not.toContain('Create(axes_1_fs_ser_n');
+  });
+
+  it('moves the label with an offset frame', () => {
+    const code = seriesScene(0, { frame: true });
+    expect(code).not.toContain('EXPORT ERROR');
+    expect(code).toContain(`VGroup(axes_1, axes_1_fs_ser, ${LBL}).shift(14.222222 * RIGHT)\n`);
+    // The setter reads the (shifted) axes when called, so it is defined before and called after.
+    expect(code.indexOf(`def ${LBL}_set(n):`)).toBeLessThan(code.indexOf('.shift(14.222222 * RIGHT)'));
+    expect(code.indexOf(`${LBL}_set(1)\n`)).toBeGreaterThan(code.indexOf('.shift(14.222222 * RIGHT)'));
   });
 });
 

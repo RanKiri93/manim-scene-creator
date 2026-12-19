@@ -11,8 +11,9 @@ export const TIMELINE_WAIT_HELPER_NAME = '_wait_to';
 
 /**
  * Module-level helper; Manim's own `Scene.wait_until` waits on a condition, not a time.
- * Comments instead of a docstring: multi-scene export merges headers line by line
- * (`combineMultiScenePythonExports`), which would drop a bare `"""` line seen earlier.
+ * Multi-scene export (`combineMultiScenePythonExports`) merges headers by whole top-level
+ * statements, so a helper's body is kept intact; it uses comments rather than a docstring only
+ * to keep its exported text as it has always been.
  */
 export function timelineWaitHelperSource(): string {
   return (

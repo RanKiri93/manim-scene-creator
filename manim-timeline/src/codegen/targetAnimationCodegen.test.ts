@@ -167,6 +167,36 @@ describe('formatTargetAnimationClipPlay', () => {
     expect(paramCode).toContain('_update((1.5, 2.25))');
   });
 
+  it('passes the moving parameter to a {t} label for reverse, linear and constant-speed follows', () => {
+    const defaults = defaultSceneDefaults();
+    const axes = createAxes(defaults, 0); axes.id = 'axes_t'; axes.visibleAtSceneStart = true;
+    const curve = createGraphCurve(axes.id, 0); curve.id = 'curve_t'; curve.visibleAtSceneStart = true;
+    curve.curve = { ...curve.curve, jsXExpr: 't', jsYExpr: 't*t', pyXExpr: 't', pyYExpr: 't**2' }; curve.tDomain = [-3, 3];
+    const dot = createGraphDotItem(axes.id, 0); dot.id = 'dot_t'; dot.visibleAtSceneStart = true;
+    dot.dot.showCoordinates = true; dot.dot.valueTemplate = 't = {t}';
+    dot.dot.attachment = { kind: 'parametric', graphCurveId: curve.id, t: 1.5 };
+    const follow = createTargetAnimation('graphFollow', [dot.id], 1, 2); follow.id = 'follow_t';
+    follow.targets[0]!.targetT = -0.5; follow.targets[0]!.easing = 'linear';
+    const idMap = new Map([[axes.id, 'axes_a']]);
+    const reverse = formatTargetAnimationClipPlay(follow, '', idMap, mapOf(axes, curve, dot, follow));
+    // Reverse motion 1.5 -> -0.5, linear: one bound t feeds x, y and the label.
+    expect(reverse).toContain('UpdateFromAlphaFunc(axes_a_dot_dot_t, lambda _mob, alpha: (lambda _t: axes_a_dot_dot_t_update(((lambda t: ');
+    expect(reverse).toContain(')(_t)), _t))(((1.5) + (((-0.5) - (1.5)) * alpha))), rate_func=linear, run_time=2.000000)');
+    expect(reverse.match(/\* alpha\)/g)).toHaveLength(1);
+
+    follow.targets[0]!.speed = 'constant'; follow.targets[0]!.easing = 'smooth';
+    const constant = formatTargetAnimationClipPlay(follow, '', idMap, mapOf(axes, curve, dot, follow));
+    // Arc-length table maps alpha to t; the same t is passed to the label.
+    expect(constant).toMatch(/, _t\)\)\(\(lambda a, S=\([^)]*\), P=\(1\.5, [^)]*-0\.5\): [^\n]*\)\(alpha\)\), rate_func=smooth, run_time=2\.000000\)/);
+
+    // Without {t} the follow keeps its one-argument call.
+    dot.dot.valueTemplate = 'x = {x}';
+    follow.targets[0]!.speed = undefined as never; follow.targets[0]!.easing = 'linear';
+    const plain = formatTargetAnimationClipPlay(follow, '', idMap, mapOf(axes, curve, dot, follow));
+    expect(plain).not.toContain('_t))(');
+    expect(plain).toContain('lambda _mob, alpha: axes_a_dot_dot_t_update(((lambda t: ');
+  });
+
   it('formats coordinate strings in deterministic LTR order with preview-compatible precision/sign rounding', () => {
     const dot = createGraphDotItem('axes_format').dot;
     dot.showCoordinates = true; dot.coordinatePrecision = 2;

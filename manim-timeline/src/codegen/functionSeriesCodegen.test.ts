@@ -5,8 +5,10 @@ import type {
   ItemId,
 } from '@/types/scene';
 import {
+  anyFunctionSeriesIndexLabel,
   anyReplacementFunctionSeries,
   functionSeriesConcurrentBranch,
+  functionSeriesIndexSwitchSource,
   functionSeriesCurveVar,
   functionSeriesRevealTransformSource,
   FS_REVEAL_TRANSFORM_CLASS_NAME,
@@ -94,20 +96,51 @@ describe('function series codegen', () => {
     expect(code).not.toMatch(/\.set_opacity\(0\)/);
   });
 
-  it('replacement def hides non-first curves with set_stroke(opacity=0)', () => {
-    // Ghost-at-start fix: `ReplacementTransform` is NOT an introducer, so the
-    // outer concurrent `AnimationGroup.begin()` pre-registers every curve on
-    // the scene. Hiding n2..nK in the def keeps them out of sight until their
-    // transform runs. Only stroke opacity is touched — `set_opacity` would
+  it('replacement def hides every curve until drawn with set_stroke(opacity=0)', () => {
+    // Ghost-at-start fix: `Transform` is NOT an introducer, so the outer
+    // concurrent `AnimationGroup` puts its source (n1) and targets on the
+    // scene when the cluster starts. Hiding n2..nK in the def keeps them out
+    // of sight until their transform runs; n1 is hidden too and shown again
+    // by `_FSRevealCreate` when its own branch begins (no full curve during
+    // the lead-in). Only stroke opacity is touched — `set_opacity` would
     // also lift the default `fill_opacity=0` to 1 and render a filled area.
     const ax = axes('ax');
     const item = fs('s1', ax.id, { mode: 'replacement', nMin: 1, nMax: 3 });
     const code = generateGraphFunctionSeriesDef(item, 'axes_1', 4);
-    expect(code).not.toContain('axes_1_fs_s1_n1.set_stroke(opacity=0)');
+    expect(code).toContain('axes_1_fs_s1_n1.set_stroke(opacity=0)');
     expect(code).toContain('axes_1_fs_s1_n2.set_stroke(opacity=0)');
     expect(code).toContain('axes_1_fs_s1_n3.set_stroke(opacity=0)');
     // Must never emit whole-mobject set_opacity (would fill the curve).
     expect(code).not.toMatch(/\.set_opacity\(0\)/);
+    // A scene-start series never plays: its first curve stays visible.
+    const still = generateGraphFunctionSeriesDef({ ...item, visibleAtSceneStart: true }, 'axes_1', 4);
+    expect(still).not.toContain('axes_1_fs_s1_n1.set_stroke(opacity=0)');
+    expect(still).toContain('axes_1_fs_s1_n2.set_stroke(opacity=0)');
+    // One curve: no morph, a plain introducer Create, nothing hidden.
+    const single = fs('s1', ax.id, { mode: 'replacement', nMin: 1, nMax: 1 });
+    expect(generateGraphFunctionSeriesDef(single, 'axes_1', 4)).not.toContain('set_stroke(opacity=0)');
+    // Accumulation curves are all drawn by introducer Creates: nothing hidden.
+    expect(generateGraphFunctionSeriesDef(fs('s1', ax.id), 'axes_1', 4)).not.toContain('set_stroke(opacity=0)');
+  });
+
+  it('draws a hidden first curve with _FSRevealCreate, sequentially and in a cluster', () => {
+    const ax = axes('ax');
+    const item = fs('s1', ax.id, { mode: 'replacement', nMin: 1, nMax: 3 });
+    const play = generateGraphFunctionSeriesPlay(item, 'axes_1', 0, new Map());
+    expect(play.startsWith('self.play(_FSRevealCreate(axes_1_fs_s1_n1), run_time=1.000000)\n')).toBe(true);
+    // Lead-in Wait first, then the reveal-Create: the curve is shown only when its branch starts.
+    expect(functionSeriesConcurrentBranch(item, 'axes_1', 1.5)).toMatch(
+      /^Succession\(Wait\(1\.5000\), _FSRevealCreate\(axes_1_fs_s1_n1, run_time=1\.000000\), Wait\(0\.5000\), _FSRevealTransform\(axes_1_fs_s1_n1, axes_1_fs_s1_n2, run_time=1\.000000\)/,
+    );
+    // Same run times as a plain Create: no seconds change.
+    expect(play.match(/run_time=[\d.]+/g)).toEqual(['run_time=1.000000', 'run_time=1.000000', 'run_time=1.000000']);
+    expect(functionSeriesConcurrentBranch(fs('s1', ax.id), 'axes_1', 0)).not.toContain('_FSRevealCreate');
+    expect(functionSeriesRevealTransformSource(0)).toContain(
+      'class _FSRevealCreate(Create):\n',
+    );
+    expect(functionSeriesRevealTransformSource(0)).toMatch(
+      / {4}def begin\(self\):\n {8}self\.mobject\.set_stroke\(opacity=1\)\n {8}super\(\)\.begin\(\)\n$/,
+    );
   });
 
   it('accumulation play emits Create + wait per n (no wait after last)', () => {
@@ -354,5 +387,135 @@ describe('GraphFunctionSeriesItem totals', () => {
     });
     // 3 curves: 1 + 0.5 + 1 + 0.5 + 1 = 4
     expect(functionSeriesTotalDuration(item)).toBeCloseTo(4, 6);
+  });
+});
+
+describe('function series index label', () => {
+  // Hand timeline: n=1 draws 0..0.5, waits 0.25, n=2 draws 0.75..1.5. The label shows 1 from
+  // local 0 and 2 from local 0.75 (when each step begins), and adds no time of its own.
+  const twoSteps = (over: Partial<GraphFunctionSeriesItem> = {}) =>
+    fs('s1', 'ax', {
+      nMin: 1,
+      nMax: 2,
+      showIndexLabel: true,
+      defaults: { color: '#ff0000', strokeWidth: 2, lineStyle: 'solid', animDuration: 0.5, waitAfter: 0.25 },
+      perN: { '2': { animDuration: 0.75 } },
+      ...over,
+    });
+  const LBL = 'axes_1_fs_s1_idx';
+
+  it('typesets every index once in the def and swaps a copy in, anchored inside the top-right corner', () => {
+    const def = generateGraphFunctionSeriesDef(twoSteps(), 'axes_1', 0, axes('ax'));
+    expect(def).toContain(`${LBL} = VGroup()\n`);
+    // Whole "n = k" per index, TeX-typeset: sign and digits in the same font as "n =".
+    expect(def).toContain(
+      `${LBL}_texts = {\n` +
+        '    1: HebrewMathLine("$n = 1$", font_size=28, color=ManimColor("#f8fafc"), hebrew_font="Alef"),\n' +
+        '    2: HebrewMathLine("$n = 2$", font_size=28, color=ManimColor("#f8fafc"), hebrew_font="Alef"),\n' +
+        '}\n',
+    );
+    // Domain corner (xRange[1], yRange[1]) = (5, 5), inset 0.15 scene units, read at call time.
+    expect(def).toContain(
+      `def ${LBL}_set(n):\n` +
+        `    for _old in ${LBL}.family_members_with_points():\n` +
+        '        _old.clear_points()\n' +
+        `    ${LBL}.remove(*${LBL}.submobjects)\n` +
+        `    _text = ${LBL}_texts[n].copy()\n` +
+        '    _text.move_to(axes_1.coords_to_point(5, 5) + np.array([-0.15, -0.15, 0.0]), aligned_edge=UR)\n' +
+        `    ${LBL}.add(_text)\n` +
+        `    ${LBL}.set_z_index(${LBL}.z_index)\n`,
+    );
+    // Nothing is built while playing: no TeX and no glyph atlas inside the setter.
+    const setter = def.slice(def.indexOf(`def ${LBL}_set(n):`));
+    expect(setter).not.toContain('HebrewMathLine(');
+    expect(def).not.toContain('_graph_coordinate_glyphs');
+    // Outside the curve group, so surrounds and replacement morphs never see it.
+    expect(def).not.toMatch(/axes_1_fs_s1\.add\(axes_1_fs_s1_idx\)/);
+    // Not set until the series plays.
+    expect(def).not.toContain(`${LBL}_set(1)`);
+    expect(def).not.toMatch(/\b(?:Text|Tex|MathTex)\(/);
+  });
+
+  it('emits nothing for the label when it is off or the series has no indices', () => {
+    const off = twoSteps({ showIndexLabel: false });
+    expect(generateGraphFunctionSeriesDef(off, 'axes_1', 0, axes('ax'))).not.toContain('_idx');
+    expect(generateGraphFunctionSeriesPlay(off, 'axes_1', 0, new Map())).not.toContain('_idx');
+    expect(functionSeriesConcurrentBranch(off, 'axes_1', 1)).not.toContain('_idx');
+    const empty = twoSteps({ nMin: 3, nMax: 2 });
+    expect(generateGraphFunctionSeriesDef(empty, 'axes_1', 0, axes('ax'))).not.toContain('_idx');
+  });
+
+  it('switches with zero-time statements before each sequential step (accumulation)', () => {
+    const play = generateGraphFunctionSeriesPlay(twoSteps(), 'axes_1', 0, new Map());
+    expect(play).toBe(
+      `${LBL}_set(1)\n` +
+        `self.add(${LBL})\n` +
+        'self.play(Create(axes_1_fs_s1_n1), run_time=0.500000)\n' +
+        'self.wait(0.2500)\n' +
+        `${LBL}_set(2)\n` +
+        'self.play(Create(axes_1_fs_s1_n2), run_time=0.750000)\n',
+    );
+    // Same seconds as without the label: 0.5 + 0.25 + 0.75 = 1.5.
+    const plain = generateGraphFunctionSeriesPlay(twoSteps({ showIndexLabel: false }), 'axes_1', 0, new Map());
+    expect(play.split('\n').filter((l) => !l.includes(LBL)).join('\n')).toBe(plain);
+  });
+
+  it('shows negative, zero and multi-digit indices while morphing the first curve (replacement)', () => {
+    const item = twoSteps({ mode: 'replacement', nMin: -1, nMax: 10, perN: {} });
+    const def = generateGraphFunctionSeriesDef(item, 'axes_1', 0, axes('ax'));
+    // The minus is TeX's math minus inside the same formula as "n =", not an atlas hyphen.
+    expect(def).toContain('    -1: HebrewMathLine("$n = -1$", font_size=28, ');
+    expect(def).toContain('    0: HebrewMathLine("$n = 0$", font_size=28, ');
+    expect(def).toContain('    10: HebrewMathLine("$n = 10$", font_size=28, ');
+    expect(def.match(/: HebrewMathLine\(/g)).toHaveLength(12);
+    const play = generateGraphFunctionSeriesPlay(item, 'axes_1', 0, new Map());
+    for (const n of [-1, 0, 10]) expect(play).toContain(`${LBL}_set(${n})\nself.`);
+    expect(play.match(/self\.add\(axes_1_fs_s1_idx\)/g)).toHaveLength(1);
+    expect(play).toContain(`${LBL}_set(0)\nself.play(${FS_REVEAL_TRANSFORM_CLASS_NAME}(axes_1_fs_s1_nm1, axes_1_fs_s1_n0), run_time=0.500000)`);
+    expect(play).toContain(`${LBL}_set(10)\nself.play(${FS_REVEAL_TRANSFORM_CLASS_NAME}(axes_1_fs_s1_nm1, axes_1_fs_s1_n10), run_time=0.500000)\n`);
+  });
+
+  it('pairs each cluster step with an equally long switch, keeping the lead-in Wait', () => {
+    expect(functionSeriesConcurrentBranch(twoSteps(), 'axes_1', 1)).toBe(
+      'Succession(Wait(1.0000), ' +
+        `AnimationGroup(Create(axes_1_fs_s1_n1, run_time=0.500000), _fs_index_switch(${LBL}, ${LBL}_set, 1, 0.500000)), ` +
+        'Wait(0.2500), ' +
+        `AnimationGroup(Create(axes_1_fs_s1_n2, run_time=0.750000), _fs_index_switch(${LBL}, ${LBL}_set, 2, 0.750000)))`,
+    );
+    const rep = functionSeriesConcurrentBranch(twoSteps({ mode: 'replacement' }), 'axes_1', 0);
+    expect(rep).toContain(`AnimationGroup(${FS_REVEAL_TRANSFORM_CLASS_NAME}(axes_1_fs_s1_n1, axes_1_fs_s1_n2, run_time=0.750000), _fs_index_switch(${LBL}, ${LBL}_set, 2, 0.750000))`);
+    expect(rep).not.toMatch(/Succession\([^\n]*\), run_time=/);
+  });
+
+  it('defines the switch at module scope: sets n when its step begins, plays for the step', () => {
+    const src = functionSeriesIndexSwitchSource(0);
+    expect(src).toBe(
+      'def _fs_index_switch(label, setter, n, run_time):\n' +
+        '    anim = Animation(label, run_time=run_time)\n' +
+        '    start = anim.begin\n' +
+        '    def begin():\n' +
+        '        setter(n)\n' +
+        '        start()\n' +
+        '    anim.begin = begin\n' +
+        '    return anim\n',
+    );
+    expect(anyFunctionSeriesIndexLabel([twoSteps()])).toBe(true);
+    expect(anyFunctionSeriesIndexLabel([twoSteps({ showIndexLabel: false })])).toBe(false);
+  });
+
+  it('shows the static index from the start: last n for accumulation, first for replacement', () => {
+    const acc = generateGraphFunctionSeriesDef(twoSteps({ visibleAtSceneStart: true, nMax: 4 }), 'axes_1', 0, axes('ax'));
+    expect(acc.trimEnd().endsWith(`${LBL}_set(4)`)).toBe(true);
+    const rep = generateGraphFunctionSeriesDef(twoSteps({ visibleAtSceneStart: true, nMax: 4, mode: 'replacement' }), 'axes_1', 0, axes('ax'));
+    expect(rep.trimEnd().endsWith(`${LBL}_set(1)`)).toBe(true);
+    expect(generateGraphFunctionSeriesPlay(twoSteps({ visibleAtSceneStart: true }), 'axes_1', 0, new Map())).toBe('');
+  });
+
+  it('exits with the series (first curve for replacement) but surrounds measure the curves only', () => {
+    const map = new Map<ItemId, string>([['ax', 'axes_1']]);
+    expect(resolveExitTargetsForExport(twoSteps(), map, 'exit')).toBe(`axes_1_fs_s1, ${LBL}`);
+    expect(resolveExitTargetsForExport(twoSteps({ mode: 'replacement' }), map, 'exit')).toBe(`axes_1_fs_s1_n1, ${LBL}`);
+    expect(resolveExitTargetsForExport(twoSteps(), map, 'surround')).toBe('axes_1_fs_s1');
+    expect(resolveExitTargetsForExport(twoSteps({ showIndexLabel: false }), map, 'exit')).toBe('axes_1_fs_s1');
   });
 });

@@ -66,6 +66,8 @@ import {
   pythonOverlaySuffix,
   resolveExitTargetsForExport,
   graphDotExitCompanions,
+  functionSeriesHasIndexLabel,
+  functionSeriesIndexLabelVar,
   graphDotAnnotationVars,
   anyFadingTrail,
   graphFadingTrailSource,
@@ -117,6 +119,8 @@ import {
 } from './leafConcurrentCodegen';
 import {
   anyReplacementFunctionSeries,
+  anyFunctionSeriesIndexLabel,
+  functionSeriesIndexSwitchSource,
   functionSeriesRevealTransformSource,
   generateGraphFunctionSeriesDef,
   generateGraphFunctionSeriesPlay,
@@ -701,7 +705,7 @@ function exportManimCodeInner(
         } else if (ov.kind === 'graphField' && ov.axesId === it.id) {
           posStr += generateGraphFieldDef(ov, axVar, it, base);
         } else if (ov.kind === 'graphFunctionSeries' && ov.axesId === it.id) {
-          posStr += generateGraphFunctionSeriesDef(ov, axVar, base);
+          posStr += generateGraphFunctionSeriesDef(ov, axVar, base, it);
         } else if (ov.kind === 'graphPointSequence' && ov.axesId === it.id) {
           posStr += generateGraphPointSequenceDef(ov, axVar, base);
         }
@@ -859,6 +863,8 @@ function exportManimCodeInner(
       }
     } else if (it.kind === 'graphFunctionSeries') {
       addFrameVar(fid, `${axVar}_fs_${pythonOverlaySuffix(it.id)}`);
+      // The label is outside the curve group; it moves with the frame like the axes it sits on.
+      if (functionSeriesHasIndexLabel(it)) addFrameVar(fid, functionSeriesIndexLabelVar(axVar, it.id));
     } else if (it.kind === 'graphPointSequence') {
       addFrameVar(fid, overlayPointSequenceGroupVar(axVar, it.id));
     }
@@ -1551,7 +1557,10 @@ function exportManimCodeInner(
     const pathSnippet = needsDelayedPathHelper ? `${delayedTargetPathHelperSource()}\n` : '';
     const hasGraphDots = items.some((it) => it.kind === 'graphDot');
     const hasCoordinateDots = items.some((it) => it.kind === 'graphDot' && it.dot.showCoordinates);
-    const dotHelper = hasGraphDots ? `${graphDotAnnotationHelperSource(0, hasCoordinateDots)}\n` : '';
+    // A series index label brings its own prebuilt text; it needs only the cluster switch helper.
+    const dotHelper =
+      (hasGraphDots ? `${graphDotAnnotationHelperSource(0, hasCoordinateDots)}\n` : '') +
+      (anyFunctionSeriesIndexLabel(items) ? `${functionSeriesIndexSwitchSource(0)}\n` : '');
     const areaHelper = anyGraphAreaReveal(items) ? `${graphAreaRevealSource(0)}\n` : '';
     const trailHelper = anyFadingTrail(items) ? `${graphFadingTrailSource(0)}\n` : '';
     const riemannHelper = anyRiemannArea(items) ? `${riemannRectsSource(0)}\n` : '';
@@ -1588,6 +1597,8 @@ function exportManimCodeInner(
   const hasGraphDots = items.some((it) => it.kind === 'graphDot');
   const hasCoordinateDots = items.some((it) => it.kind === 'graphDot' && it.dot.showCoordinates);
   if (hasGraphDots) header += '\n\n' + graphDotAnnotationHelperSource(0, hasCoordinateDots);
+  // A series index label brings its own prebuilt text; it needs only the cluster switch helper.
+  if (anyFunctionSeriesIndexLabel(items)) header += '\n\n' + functionSeriesIndexSwitchSource(0);
   if (anyFadingTrail(items)) header += '\n\n' + graphFadingTrailSource(0);
   if (anyRiemannArea(items)) header += '\n\n' + riemannRectsSource(0);
   if (anyGeometryMarks(items)) header += '\n\n' + geometryMarksSource(0);
